@@ -55,7 +55,10 @@ class ServiceAppServer extends EventEmitter {
     this.#options = {executable, cwd, env:environment(env), spawnProcess:(...args) => {
       const child = (spawnProcess || spawn)(...args);
       const binding=this.binding;
-      this.#exit = new Promise(resolve => child.once('close', () => {resolve();this.emit('exited',{binding});}));
+      this.#exit = new Promise(resolve => child.once('close', (exitCode, signal) => {
+        resolve();
+        this.emit('exited', {binding, exitCode, signal});
+      }));
       return child;
     },
       configArgs:[...configArgs, '-c', 'cli_auth_credentials_store="ephemeral"']};
@@ -69,12 +72,17 @@ class ServiceAppServer extends EventEmitter {
   get authenticated() { return this.#authenticated; }
   get busy() { return !!(this.#cli?.pending.size || this.#requests.size || this.#auth?.active); }
   get fence() { return {...this.#authority, binding:this.binding}; }
+  #quarantineLogin() {
+    if (this.#authUncertain) return;
+    this.#authUncertain = true;
+    this.emit('loginQuarantineEntered');
+  }
   invalidateProvider() {
     this.#authenticated = false;
     if (this.#auth) {
       // A timed-out login may still replace CLI auth later. Never allow a new
       // proof on this process while that mutation's outcome is ambiguous.
-      if (this.#auth.loginPending) this.#authUncertain = true;
+      if (this.#auth.loginPending) this.#quarantineLogin();
       this.#auth.active = false; this.#auth.abort?.(); this.#auth = null;
     }
   }
@@ -94,7 +102,12 @@ class ServiceAppServer extends EventEmitter {
         } finally { clearTimeout(timer); }
       }
       if (this.#epoch !== epoch) throw unavailable('connection_changed');
-      this.invalidateProvider(); this.#authUncertain = false; this.#ready = false; this.#confirmedAccountId = null;
+      this.invalidateProvider();
+      if (this.#authUncertain) {
+        this.#authUncertain = false;
+        this.emit('loginQuarantineCleared');
+      }
+      this.#ready = false; this.#confirmedAccountId = null;
       cli = new AppServer(this.#options); this.#cli = cli;
       this.#replacedGeneration = !!this.#binding;
       this.#binding = {appServerId:randomUUID(), appServerGeneration:randomUUID(),
@@ -186,7 +199,7 @@ class ServiceAppServer extends EventEmitter {
       let result;
       try { result = await this.#request(cli, method, params, remaining); }
       catch (error) {
-        if (loginRequest && error.deliveryUncertain && this.#cli === cli) this.#authUncertain = true;
+        if (loginRequest && error.deliveryUncertain && this.#cli === cli) this.#quarantineLogin();
         throw error;
       } finally { if (loginRequest) auth.loginPending--; }
       if (!current()) throw unavailable('connection_changed');
@@ -217,7 +230,7 @@ class ServiceAppServer extends EventEmitter {
       },
       close:() => {
         if (this.#auth === auth && this.#cli === cli) {
-          if (auth.loginPending) this.#authUncertain = true;
+          if (auth.loginPending) this.#quarantineLogin();
           if (auth.mutated && !auth.completed) this.#authenticated = false;
           this.#auth = null;
         }

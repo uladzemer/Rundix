@@ -116,8 +116,29 @@ async function main() {
     assert.equal(lostAcks, 2);
     const log = boundedLogger(root); log({code:'service_started', text:'SYNTHETIC_IGNORED_TEXT'}); log('SYNTHETIC_IGNORED_TEXT');
     log({code:'turn_outcome',outcome:{attempt:1,account:1,model:1,status:'failed',category:'serverOverloaded',transition:'account_changed',fast:false,elapsedSeconds:3,text:'SYNTHETIC_IGNORED_TEXT'}});
+    log({code:'cli_child_exited', exitCode:12, text:'SYNTHETIC_IGNORED_TEXT'});
+    log({code:'cli_child_exited', signal:'SIGTERM'});
+    log({code:'cli_child_exited', exitCode:'12', signal:'SYNTHETIC_IGNORED_TEXT'});
+    log({code:'cli_restart_failed', reason:'recovery_required'});
+    log({code:'cli_restart_failed', reason:'SYNTHETIC_IGNORED_TEXT'});
+    log({code:'provider_auth_failed', providerCode:'AUTH_REQUIRED'});
+    log({code:'provider_auth_failed', providerCode:'SYNTHETIC_IGNORED_TEXT'});
+    log({code:'SYNTHETIC_IGNORED_TEXT', exitCode:12, signal:'SIGTERM', reason:'recovery_required'});
     const logs = fs.readFileSync(path.join(root, 'diagnostics', 'service-0.log'), 'utf8');
     assert(!logs.includes(root)); assert(!logs.includes('SYNTHETIC_IGNORED_TEXT'));
+    assert.deepEqual(logs.trim().split('\n').slice(-8).map(line => {
+      const {at, ...entry} = JSON.parse(line);
+      return entry;
+    }), [
+      {code:'cli_child_exited', exitCode:12},
+      {code:'cli_child_exited', signal:'SIGTERM'},
+      {code:'cli_child_exited'},
+      {code:'cli_restart_failed', reason:'recovery_required'},
+      {code:'cli_restart_failed'},
+      {code:'provider_auth_failed', providerCode:'AUTH_REQUIRED'},
+      {code:'provider_auth_failed'},
+      {code:'host_error'},
+    ]);
     for (let rotation = 0; rotation < 4; rotation++) {
       fs.writeFileSync(path.join(root, 'diagnostics', 'service-0.log'), '0'.repeat(1024 * 1024)); log({code:'service_started'});
     }
@@ -132,7 +153,7 @@ async function main() {
     };
     await host.dispose(); host = null;
     assert.deepEqual(fs.readFileSync(shutdownLog, 'utf8').trim().split('\n').map(line => JSON.parse(line).code),
-      ['host_error', 'host_error', 'cli_stopped', 'service_stopped'],
+      ['host_error', 'host_error', 'cli_stopped', 'cli_child_exited', 'cli_exit_idle', 'service_stopped'],
       'Only the expected stop message during disposal gets cli_stopped; other errors remain host_error');
     const absentRoot = path.join(root, 'no-provider'); fs.mkdirSync(absentRoot);fs.writeFileSync(path.join(absentRoot,'settings.json'),'{}');
     const absent = await createHeadlessHost({root:absentRoot, generation:'synthetic-absent-provider',

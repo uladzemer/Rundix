@@ -13,12 +13,12 @@ async function main() {
   const launch = (executable, args, options) => {
     const child = spawn(executable, args, options); children.push({child, closed:once(child, 'close')}); return child;
   };
-  async function create(name, options={}) {
+  async function create(name, {spawnCli = launch, ...options} = {}) {
     const directory = path.join(root, name); fs.mkdirSync(directory);
     const {configPath} = install(directory);
     const provider = new ServiceProvider({serviceGeneration:'synthetic-service', configPath, verifyPrivate:() => {},
       ...options, spawnProcess:launch, createCli:options => new ServiceAppServer({...options, executable:process.execPath, cwd:directory,
-        env:{...process.env, CODEX_HOME:directory}, spawnProcess:(_exe, _argv, opts) => launch(process.execPath, [path.join(__dirname, 'fake-service-cli.cjs')], opts)})});
+        env:{...process.env, CODEX_HOME:directory}, spawnProcess:(_exe, _argv, opts) => spawnCli(process.execPath, [path.join(__dirname, 'fake-service-cli.cjs')], opts)})});
     providers.push(provider); const before=children.length;await Promise.all([provider.start(),provider.start()]);assert.equal(children.length,before+1,'Concurrent startup shares validation and child'); const cli = provider.createCli(); await cli.start();
     let selection = 1;
     return {provider, cli, directory, configure:scenario => provider.configureByClient({clientId:'synthetic-client', operationId:'synthetic-operation',
@@ -44,7 +44,8 @@ async function main() {
     }
     assert.equal(crashing.provider.handoverBusy,false,'A lost provider with an exhausted retry budget allows handover');
     await crashing.provider.dispose();
-    const restarting=await create('cli-restarting');
+    const restartEvents = [];
+    const restarting=await create('cli-restarting', {logger:event => restartEvents.push(event)});
     await restarting.provider.authenticate();
     const start=restarting.cli.start.bind(restarting.cli);
     let release,entered;
@@ -58,7 +59,34 @@ async function main() {
     const restartDeadline=Date.now()+5000;
     while(restarting.provider.handoverBusy && Date.now()<restartDeadline)await pause(10);
     assert.equal(restarting.provider.handoverBusy,false);
+    assert(restarting.cli.authenticated);
+    assert.deepEqual(restartEvents.map(({code}) => code),
+      ['cli_child_exited', 'cli_exit_idle', 'cli_restart_started', 'cli_restart_ready']);
     await restarting.provider.dispose();
+
+    const retryEvents = [];
+    let launches = 0;
+    const retry = await create('cli-retry', {
+      spawnCli(...args) {
+        if (++launches === 2) throw Error('SYNTHETIC_SPAWN_FAILURE');
+        return launch(...args);
+      },
+      logger:event => retryEvents.push(event),
+    });
+    await retry.provider.authenticate();
+    children.at(-1).child.kill();
+    const failureDeadline = Date.now() + 5000;
+    while (!retryEvents.some(({code}) => code === 'provider_auth_failed') && Date.now() < failureDeadline) await pause(10);
+    assert(retryEvents.some(({code}) => code === 'provider_auth_failed'), 'Eager restart should report authentication failure');
+    await retry.provider.authenticate();
+    assert(retry.cli.authenticated);
+    assert.deepEqual(retryEvents.map(({code}) => code), [
+      'cli_child_exited', 'cli_exit_idle', 'cli_restart_started', 'cli_restart_failed',
+      'provider_auth_failed', 'cli_restart_started', 'cli_restart_ready',
+    ]);
+    assert.deepEqual(retryEvents[3], {code:'cli_restart_failed', reason:'startup_failed'});
+    assert.deepEqual(retryEvents[4], {code:'provider_auth_failed', providerCode:'PROVIDER_UNAVAILABLE'});
+    await retry.provider.dispose();
     const lateDir=path.join(root,'late-disposal');fs.mkdirSync(lateDir);const lateConfig=install(lateDir);
     let lateSpawn=0;
     const late=new ServiceProvider({serviceGeneration:'synthetic-late',configPath:lateConfig.configPath,verifyPrivate:()=>{},spawnProcess(){lateSpawn++;throw Error('Disposed provider must not launch');}});
@@ -120,9 +148,14 @@ async function main() {
       else await assert.rejects(fixture.provider.prepareTurn(task('rejected')), {reason:'action_required'});
       assert(!fixture.cli.authenticated); assert.equal(fixture.provider.activeTurns, 0); await fixture.provider.dispose();
     }
-    const reconnect = await create('reconnect'); await reconnect.configure('reconnect');
+    const reconnectEvents = [];
+    const reconnect = await create('reconnect', {logger:event => reconnectEvents.push(event)}); await reconnect.configure('reconnect');
     const before = reconnect.cli.binding.appServerGeneration; await reconnect.provider.authenticate();
-    assert.notEqual(reconnect.cli.binding.appServerGeneration, before); assert(reconnect.cli.authenticated); await reconnect.provider.dispose();
+    assert.notEqual(reconnect.cli.binding.appServerGeneration, before); assert(reconnect.cli.authenticated);
+    assert.deepEqual(reconnectEvents.map(({code}) => code),
+      ['cli_restart_started', 'cli_child_exited', 'cli_exit_idle', 'cli_restart_ready']);
+    assert.deepEqual(reconnectEvents[0], {code:'cli_restart_started', reason:'provider_reconnect'});
+    await reconnect.provider.dispose();
     const changed = await create('new-account'); await changed.provider.authenticate();
     await changed.configure('change-account-old-revision');
     await assert.rejects(changed.provider.prepareTurn(task('account-change')), {code:'INVALID_REVISION_STEP'}); assert(!changed.cli.authenticated);

@@ -516,6 +516,26 @@ process and stops it on provider loss, recovery and host disposal.
 A failed prepare or reserved dispatch preflight is explicitly notSent with
  deliveryUncertain:false, preserving its recoverable input and releasing reservations.
 
+The bounded service diagnostics log records these CLI lifecycle events:
+
+- `cli_child_exited` records confirmed child close with a numeric `exitCode`
+  or a recognized `signal`, when available. The next entry is
+  `cli_exit_active_turn` if that generation still held a turn grant, or
+  `cli_exit_idle` otherwise.
+- `cli_restart_started` records `recovery_required`, `login_quarantined`, or
+  `provider_reconnect` for an authorized reconnect callback.
+  `cli_restart_ready` means the replacement completed CLI initialization.
+  `cli_restart_failed` records `recovery_required` if the previous child did
+  not confirm close in time, `startup_failed` for launch or initialization
+  failure, `config_changed` if configuration validation fails, or
+  `connection_changed` if startup finishes after the connection becomes stale.
+- `cli_restart_refused` records `busy_active` while a turn grant, idle grant,
+  or preparation is active, or `config_pending` during configuration.
+- `cli_login_quarantine_entered` marks an ambiguous login.
+  `cli_login_quarantine_cleared` marks the reset after confirmed child close
+  and before replacement startup.
+- `provider_auth_failed` includes the failure's `providerCode` when allowlisted.
+
 Provider loss stops the old CLI and waits for confirmed provider/CLI exit before
 starting a new providerGeneration. Automatic recovery uses exponential backoff
 capped at ten seconds and five background attempts; explicit later requests may

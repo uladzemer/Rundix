@@ -34,6 +34,7 @@ class ServiceProvider extends EventEmitter {
   #preparing = false; #authenticating = null; #selectionRevision = 1; #disposed = false; #disposing=false;
   #configurationPending = null;
   #providerGeneration = randomUUID(); #cli = null;
+  #reconnectingGeneration = null;
   #dispatchAuthorization = null;
   #limitBinding = null;
   #launching = false;
@@ -127,10 +128,15 @@ class ServiceProvider extends EventEmitter {
       this.#account = null; this.emit('connectionChanged', {reason:'connection_changed'});
       void cli.stop().catch(()=>{});
     });
-    cli.on('exited', ({binding}) => {
+    cli.on('loginQuarantineEntered', () => this.#log('cli_login_quarantine_entered'));
+    cli.on('loginQuarantineCleared', () => this.#log('cli_login_quarantine_cleared'));
+    cli.on('exited', ({binding, exitCode, signal}) => {
       if(!binding)return;
+      const turns = [...this.#turns.values()].filter(grant=>grant.binding.appServerGeneration===binding.appServerGeneration);
+      this.#log('cli_child_exited', {exitCode, signal});
+      this.#log(turns.length ? 'cli_exit_active_turn' : 'cli_exit_idle');
       this.#exited.add(binding.appServerGeneration);if(this.#exited.size>32)this.#exited.delete(this.#exited.values().next().value);
-      for(const grant of [...this.#turns.values()].filter(grant=>grant.binding.appServerGeneration===binding.appServerGeneration)) {
+      for(const grant of turns) {
         const turnId=grant.turnId || grant.observedTurnId || null;
         try{this.terminal({turnLeaseId:grant.leaseId,taskId:grant.taskId,runId:grant.runId,turnId,trigger:'confirmedCliExit'});}catch{this.#logFailure();}
         try{this.emit('turnExited',{taskId:grant.taskId,turnLeaseId:grant.leaseId});}catch{this.#logFailure();}
@@ -138,11 +144,16 @@ class ServiceProvider extends EventEmitter {
       for(const grant of [...this.#grants.values()].filter(grant=>grant.binding.appServerGeneration===binding.appServerGeneration)){try{this.#revoke(grant);}catch{this.#logFailure();}}
       queueMicrotask(()=>{
         if(this.#disposed || this.#disposing || this.#lost || this.#cli!==cli || cli.ready ||
-          cli.binding?.appServerGeneration!==binding.appServerGeneration || this.#idle || this.#preparing ||
-          this.#configurationPending || this.#authenticating || this.#cliRestarting || this.#turns.size)return;
+          cli.binding?.appServerGeneration!==binding.appServerGeneration)return;
+        if (this.#configurationPending || this.#idle || this.#preparing || this.#turns.size) {
+          if (this.#reconnectingGeneration !== binding.appServerGeneration)
+            this.#log('cli_restart_refused', {reason:this.#configurationPending ? 'config_pending' : 'busy_active'});
+          return;
+        }
+        if (this.#authenticating || this.#cliRestarting) return;
         // Eager recovery is best effort. Later authentication uses the same
         // startup path even if the exit arrived during an idle transaction.
-        void this.authenticate('reconnect').catch(()=>{});
+        void this.authenticate('reconnect').catch(error => this.#log('provider_auth_failed', {providerCode:error?.code}));
       });
     });
     return cli;
@@ -151,16 +162,35 @@ class ServiceProvider extends EventEmitter {
     if (!cli || this.#cli !== cli || this.#lost || this.#disposed || this.#disposing) throw actionRequired('PROVIDER_UNAVAILABLE');
     if (this.#cliRestarting?.cli === cli) return this.#cliRestarting.promise;
     if (!cli.needsRestart) return cli.start();
-    if (this.#configurationPending) throw actionRequired('CLIENT_REQUIRED');
-    if (this.#idle || this.#preparing || this.#turns.size) throw actionRequired('BUSY_ACTIVE');
-    this.#checkConfig();
+    const restarting = !!cli.binding;
+    if (this.#configurationPending) {
+      if (restarting) this.#log('cli_restart_refused', {reason:'config_pending'});
+      throw actionRequired('CLIENT_REQUIRED');
+    }
+    if (this.#idle || this.#preparing || this.#turns.size) {
+      if (restarting) this.#log('cli_restart_refused', {reason:'busy_active'});
+      throw actionRequired('BUSY_ACTIVE');
+    }
+    try { this.#checkConfig(); }
+    catch (error) {
+      if (restarting) this.#log('cli_restart_failed', {reason:'config_changed', providerCode:error?.code});
+      throw error;
+    }
     const startup = {cli};
     this.#handoverActivity++;
+    if (restarting) this.#log('cli_restart_started', {reason:cli.ready ? 'login_quarantined' : 'recovery_required'});
     // A running CLI with an ambiguous login cannot issue a new proof. Retire
     // it without detaching the facade. start() waits for confirmed child close.
     if (cli.ready) cli.dispose();
-    startup.promise = cli.start().catch(() => { throw actionRequired('PROVIDER_UNAVAILABLE'); }).then(result => {
-      if (this.#cli !== cli || this.#lost || this.#disposed || this.#disposing || cli.needsRestart) throw actionRequired('PROVIDER_UNAVAILABLE');
+    startup.promise = cli.start().catch(error => {
+      if (restarting) this.#logRestartFailure(error);
+      throw actionRequired('PROVIDER_UNAVAILABLE');
+    }).then(result => {
+      if (this.#cli !== cli || this.#lost || this.#disposed || this.#disposing || cli.needsRestart) {
+        if (restarting) this.#log('cli_restart_failed', {reason:'connection_changed'});
+        throw actionRequired('PROVIDER_UNAVAILABLE');
+      }
+      if (restarting) this.#log('cli_restart_ready');
       if (cli.replacedGeneration) this.emit('cliGenerationChanged');
       return result;
     }).finally(() => {
@@ -169,7 +199,11 @@ class ServiceProvider extends EventEmitter {
     this.#cliRestarting = startup;
     return startup.promise;
   }
-  #logFailure(){try{this.#options.logger?.({code:'provider_unavailable'});}catch{}}
+  #log(code, fields) { try { this.#options.logger?.({code, ...fields}); } catch {} }
+  #logFailure() { this.#log('provider_unavailable'); }
+  #logRestartFailure(error) {
+    this.#log('cli_restart_failed', {reason:error?.code === 'recovery_required' ? 'recovery_required' : 'startup_failed'});
+  }
   #globalCurrent(fence) {
     return !!fence && !this.#lost && ['serviceGeneration', 'providerGeneration', 'configRevision'].every(key => fence[key] === this.authority[key]);
   }
@@ -318,7 +352,18 @@ class ServiceProvider extends EventEmitter {
     try {
       if (method === 'cli/reconnect') {
         if (!parent.idle || params.idleGrantId !== parent.idle.leaseId || this.#idle !== parent.idle || this.#turns.size || !parent.transaction) throw rpcError('METHOD_NOT_SUPPORTED');
-        parent.transaction.close(); this.#cli.dispose(); await this.#cli.start();
+        const generation = this.#cli.binding.appServerGeneration;
+        this.#reconnectingGeneration = generation;
+        this.#log('cli_restart_started', {reason:'provider_reconnect'});
+        try {
+          parent.transaction.close(); this.#cli.dispose(); await this.#cli.start();
+        } catch (error) {
+          this.#logRestartFailure(error);
+          throw error;
+        } finally {
+          if (this.#reconnectingGeneration === generation) this.#reconnectingGeneration = null;
+        }
+        this.#log('cli_restart_ready');
         this.emit('cliGenerationChanged');
         if (!current()) throw rpcError('STALE_FENCE');
         this.#revoke(this.#account); this.#account = null;

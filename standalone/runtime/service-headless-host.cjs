@@ -2,6 +2,7 @@
 // this module; neither the provider child nor an IPC caller receives core state.
 const fs = require('node:fs');
 const path = require('node:path');
+const {constants:{signals}} = require('node:os');
 const {EventEmitter} = require('node:events');
 const {randomUUID, createHash} = require('node:crypto');
 const {SessionStore} = require('./store.cjs');
@@ -23,12 +24,21 @@ function boundedLogger(root) {
   const file = index => path.join(directory, 'service-' + index + '.log');
   const codes = new Set(['host_error', 'cli_stopped', 'service_started', 'service_stopped', 'idle_exit_failed', 'provider_unavailable','archive_record_corrupt','archive_record_unavailable','archive_index_corrupt','archive_index_unavailable',
     'provider_auth_started','provider_auth_ready','provider_auth_failed','cli_read_binding_changed','cli_read_failed',
+    'cli_child_exited','cli_exit_active_turn','cli_exit_idle','cli_restart_started','cli_restart_ready','cli_restart_failed',
+    'cli_restart_refused','cli_login_quarantine_entered','cli_login_quarantine_cleared',
     'provider_admission_ready','provider_admission_failed','provider_admission_auth_required','provider_account_refresh_deferred',
       'service_start_failed','task_directory_busy','task_directory_reserved','task_directory_unavailable','turn_outcome','service_root_cleanup']);
   const methods=new Set(['thread/read','thread/resume','thread/turns/list','thread/items/list','thread/unsubscribe',
     'account/read','account/rateLimits/read','model/list','config/read','thread/start','thread/name/set','turn/interrupt']);
   const providerCodes=new Set([...require('./service-provider-contract.cjs').UNAVAILABLE_CODES,
-    'SERVICE_READINESS_EXHAUSTED','PROVIDER_UNAVAILABLE','PROVIDER_PROTOCOL_INVALID','rejected','connection_unavailable']);
+    'SERVICE_READINESS_EXHAUSTED','PROVIDER_UNAVAILABLE','PROVIDER_PROTOCOL_INVALID','rejected','connection_unavailable',
+    'PROVIDER_CONFIG_INVALID','STALE_FENCE','INVALID_REVISION_STEP','METHOD_NOT_SUPPORTED']);
+  const restartReasons = {
+    cli_restart_started:new Set(['recovery_required', 'login_quarantined', 'provider_reconnect']),
+    cli_restart_failed:new Set(['startup_failed', 'recovery_required', 'config_changed', 'connection_changed']),
+    cli_restart_refused:new Set(['busy_active', 'config_pending']),
+  };
+  const signalNames = new Set(Object.keys(signals));
   return input => {
     const code = codes.has(input?.code) ? input.code : 'host_error';
     try {
@@ -41,6 +51,9 @@ function boundedLogger(root) {
         ...(code==='turn_outcome'?{outcome:require('./turn-diagnostics.cjs').safeOutcome(input?.outcome)}:{}),
         ...(code==='service_start_failed'&&/^[A-Za-z0-9_]{1,40}$/.test(input?.errorCode)?{errorCode:input.errorCode}:{}),
         ...(code==='service_root_cleanup'&&Number.isSafeInteger(input?.removed)&&input.removed>0?{removed:input.removed}:{}),
+        ...(code==='cli_child_exited' && Number.isSafeInteger(input?.exitCode)?{exitCode:input.exitCode}:{}),
+        ...(code==='cli_child_exited' && signalNames.has(input?.signal)?{signal:input.signal}:{}),
+        ...(restartReasons[code]?.has(input?.reason)?{reason:input.reason}:{}),
         ...(methods.has(input?.method)?{method:input.method}:{}),
         ...(providerCodes.has(input?.providerCode)?{providerCode:input.providerCode}:{})}) + '\n', {mode:0o600});
     } catch {} // Logging must never change send/recovery outcomes.
@@ -89,7 +102,7 @@ async function createHeadlessHost({root, generation, providerOptions = {}, resol
   async function authenticateProvider() {
     logger({code:'provider_auth_started'});
     try {const result=await ready(()=>provider.authenticate());logger({code:'provider_auth_ready'});return result;}
-    catch(error) {logger({code:'provider_auth_failed'});throw startupFailure(error,'authentication');}
+    catch(error) {logger({code:'provider_auth_failed',providerCode:error?.code});throw startupFailure(error,'authentication');}
   }
   class HeadlessTransport extends EventEmitter {
     constructor(options) { super(); this.options = options; this.executable = options.executable; this.listeners = []; this.handlesTurnAdmission = true; }

@@ -72,6 +72,26 @@
     if(catalog.status!=='ready')section.append(element('p',(defaults.model===null?t('automatic'):defaults.model===''?t('regular'):defaults.model)+' · '+(defaults.effort==='auto'?t('auto'):WorkbenchControls.label(defaults.effort)),'muted'),element('p',t(({loading:'modelsLoading',unavailable:'modelsUnavailable'})[catalog.status] || 'modelsIdle'),'models-hint muted'));
     section.append(element('p',t('newTasks'),'muted'));root.append(section);
   }
+  function serviceStatus() {
+    const health = state.serviceHealth;
+    const status = state.serviceRestart?.phase === 'restarting' ? 'restarting' :
+      health ? health.state : (state.bridgeRunning ? 'running' : null);
+    if (!status) return element('p',t('unchecked'),'bridge-status');
+    const translate = WorkbenchI18n.t;
+    const labels = {running:'Работает',hung:'Не отвечает',restarting:'Перезапускается'};
+    const row = element('p',translate('Сервис: {0}',translate(labels[status])),'bridge-status service-health');
+    row.dataset.health = status;
+    if (status === 'hung') row.append(element('span',hungElapsed(),'service-hung-elapsed'));
+    return row;
+  }
+  function hungElapsed() {
+    const seconds = Math.max(0,Math.floor((Date.now()-state.serviceHealth.hungSince)/1000));
+    return ' ('+Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0')+')';
+  }
+  setInterval(()=>{
+    const elapsed = root.querySelector('.service-hung-elapsed');
+    if (elapsed) elapsed.textContent = hungElapsed();
+  },1000);
   function render(){
     if(!state)return;
     const focused=document.activeElement?.id || settingsFocus, start=document.activeElement?.selectionStart, end=document.activeElement?.selectionEnd, scroll=window.scrollY;
@@ -88,9 +108,14 @@
         (state.language==='ru'?'Импорт старой истории: ':'Legacy history import: ')+({busy:state.language==='ru'?'старое окно занято; повтор позже':'legacy owner busy; retry later',retry_later:state.language==='ru'?'временная ошибка; повтор позже':'temporary failure; retry later',needs_repair:state.language==='ru'?'данные требуют восстановления':'data needs repair',pending:state.language==='ru'?'ожидается':'pending'}[state.legacyStatus.state] || state.legacyStatus.state),'legacy-status notice'));
       const controls=element('section',undefined,'connection');
       const actions=element('div',undefined,'actions');
-      actions.append(button(t('start'),'start',{},state.bridgeRunning),button(t('stop'),'stop',{},!state.bridgeRunning && !state.serviceRestart),button(t('config'),'configuration',{},!state.configurationAvailable),button(t('refresh'),'refresh',{},!state.bridgeRunning));
+      actions.append(button(t('start'),'start',{},state.bridgeRunning),button(t('stop'),'stop',{},!state.bridgeRunning && !state.serviceRestart && !state.serviceHealth),button(t('config'),'configuration',{},!state.configurationAvailable),button(t('refresh'),'refresh',{},!state.bridgeRunning));
       if(state.serviceCanRestart)actions.append(button(t('restart'),'restartService',{},!!(state.serviceRestart || restartRequestId)));
-      controls.append(element('p',state.bridgeRunning?t('ready'):t('unchecked'),'bridge-status'),actions);root.append(controls);
+      controls.append(serviceStatus());
+      if (state.lastAutomaticRestart) {
+        const when = new Intl.DateTimeFormat(state.language,{dateStyle:'medium',timeStyle:'short'}).format(state.lastAutomaticRestart);
+        controls.append(element('p',WorkbenchI18n.t('Последний автоматический перезапуск: {0}',when),'service-last-restart muted'));
+      }
+      controls.append(actions);root.append(controls);
       if(state.serviceVersion)controls.append(element('p',t('serviceVersion')+': '+state.serviceVersion,'service-version'));
       if(state.serviceOutdated){
         controls.append(element('p',t('outdated')+' ('+state.extensionVersion+').','service-outdated notice'));

@@ -27,7 +27,8 @@ function boundedLogger(root) {
     'cli_child_exited','cli_exit_active_turn','cli_exit_idle','cli_restart_started','cli_restart_ready','cli_restart_failed',
     'cli_restart_refused','cli_login_quarantine_entered','cli_login_quarantine_cleared',
     'provider_admission_ready','provider_admission_failed','provider_admission_auth_required','provider_account_refresh_deferred',
-      'service_start_failed','task_directory_busy','task_directory_reserved','task_directory_unavailable','turn_outcome','service_root_cleanup']);
+      'service_start_failed','task_directory_busy','task_directory_reserved','task_directory_unavailable','turn_outcome','service_root_cleanup',
+      'service_watchdog_recovered','service_watchdog_failed']);
   const methods=new Set(['thread/read','thread/resume','thread/turns/list','thread/items/list','thread/unsubscribe',
     'account/read','account/rateLimits/read','model/list','config/read','thread/start','thread/name/set','turn/interrupt']);
   const providerCodes=new Set([...require('./service-provider-contract.cjs').UNAVAILABLE_CODES,

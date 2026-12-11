@@ -25,7 +25,8 @@ function snapshot({records,language,connection,connected,bridgeRunning,pending,m
   }));
   return {language,connection,connected,bridgeRunning,tasks,modelDefaults,models,preferredModel};
 }
-function serviceSnapshot({client,language,installed,selectedSpaceId,error,taskChatsAvailable=false,modelDefaults,models,extensionVersion,restart}) {
+function serviceSnapshot({client,language,installed,selectedSpaceId,error,taskChatsAvailable=false,modelDefaults,models,extensionVersion,restart,
+  serviceHealth,lastAutomaticRestart}) {
   const spaces=(client?.spaces || []).map(space=>({spaceId:space.spaceId,label:space.kind==='legacy'?(language==='ru'?'История старой версии':'Legacy history')+' · '+space.spaceId.slice(-8):space.root}));
   const spaceId=spaces.some(space=>space.spaceId===selectedSpaceId)?selectedSpaceId:spaces[0]?.spaceId || null;
   const projection=client?.snapshots.get(spaceId);
@@ -37,6 +38,7 @@ function serviceSnapshot({client,language,installed,selectedSpaceId,error,taskCh
     serviceCanClearFinished:!!peer?.binding?.capabilities?.includes('space.clearFinished') && !!projection?.clearFinishedCount,
     archiveView:!!projection?.archiveView,archivedCount:projection?.archivedCount || 0,
     serviceRestart:restart ? {phase:restart.phase,activeTasks:restart.activeTasks} : null,
+    serviceHealth,lastAutomaticRestart,
     configurationAvailable:!!installed,spaces,spaceId,error:error || null,legacyStatus:client?.legacyStatus,
     tasks:projection?.tasks || [],totalTasks:projection?.totalTasks || 0,hasMoreHistory:!!projection?.hasMoreHistory,
     taskChatsAvailable,modelDefaults,models,preferredModel};

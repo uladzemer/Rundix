@@ -4,3 +4,6 @@
 select{display:block;width:100%;max-width:100%;margin:8px 0;padding:8px;font:inherit;color:var(--vscode-input-foreground,#ddd);background:var(--vscode-input-background,#292929);border:1px solid var(--vscode-input-border,#555)}.state-waiting_limit{color:var(--vscode-editorWarning-foreground,#cca700)}
 
 .model-settings{margin:18px 0}.model-settings select:focus-visible{outline:2px solid var(--vscode-focusBorder,#0078d4);outline-offset:2px}
+.service-health{font-weight:600}
+.service-health[data-health="hung"]{color:var(--vscode-errorForeground,currentColor)}
+.service-last-restart{font-size:12px}

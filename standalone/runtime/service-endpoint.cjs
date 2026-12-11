@@ -231,6 +231,7 @@ async function probeOwner(options = {}) {
     return {state:ping.generation === descriptor.generation ? 'responding' : 'unverified',generation:descriptor.generation};
   } catch (error) {
     options.signal?.throwIfAborted();
+    if (['EACCES','EPERM'].includes(error?.reason)) return {state:'unverified',generation:descriptor.generation};
     let state = await stateOf(descriptor,options.inspectProcess);
     // A live service always holds its pipe/socket. A missing one proves the owner is gone even when the
     // PID is held by an unreadable process; access denied proves nothing and keeps the singleton.
@@ -238,34 +239,44 @@ async function probeOwner(options = {}) {
     return {state:state === 'alive' ? 'hung' : state, generation:descriptor.generation};
   } finally { peer?.close(); }
 }
-// Explicit recovery hook, not an automatic kill policy. The launcher must verify the installed
-// entry and stop registered children with their own OS identities before reporting success.
+// The caller supplies policy and verified process-tree shutdown.
 async function recoverHung(options = {}) {
   if (!options.verifyEntry || !options.stopVerified) throw ipc.failure('owner_unverified');
   const where = locations(options), store = new SessionStore(where.directory);
   const descriptor = await readDiscoveryWithRetry(where,options);
+  if (!descriptor || (options.generation !== undefined && descriptor.generation !== options.generation))
+    throw ipc.failure('owner_unverified');
   const first = await probeOwner(options);
-  if (first.state === 'responding') throw ipc.failure('service_busy');
-  if (first.state !== 'hung' || !(await options.verifyEntry(descriptor))) throw ipc.failure('owner_unverified');
-  const second = await probeOwner(options);
-  if (second.state !== 'hung' || second.generation !== descriptor?.generation) throw ipc.failure('owner_unverified');
-  // Slow ping/entry probes do not hold the startup lease. Revalidate before stop,
-  // then again before cleanup; a replacement generation is never touched.
-  await guarded(store, async () => {
-    if ((await readDiscoveryWithRetry(where,options))?.generation !== descriptor.generation || await stateOf(descriptor,options.inspectProcess) !== 'alive') throw ipc.failure('owner_unverified');
-    await options.stopVerified({pid:descriptor.pid,processStart:descriptor.processStart,entryPath:descriptor.entryPath});
-  });
-  const deadline = Date.now() + (options.deathTimeoutMs || 2000);
-  while (await stateOf(descriptor,options.inspectProcess) !== 'dead') {
-    if (Date.now() >= deadline) throw ipc.failure('recovery_required');
-    await pause(250);
-  }
+  if (first.state === 'responding') throw Object.assign(ipc.failure('service_busy'),{reason:'owner_responding'});
+  const {pid,processStart,entryPath,generation} = descriptor;
+  const identity = {pid,processStart,entryPath};
+  if (first.state !== 'hung' || first.generation !== generation) throw ipc.failure('owner_changed');
+  if (!(await options.verifyEntry(descriptor))) throw ipc.failure('owner_unverified');
   return guarded(store, async () => {
-    if ((await readDiscoveryWithRetry(where,options))?.generation !== descriptor.generation) throw ipc.failure('owner_unverified');
+    const matches = current => current?.generation === generation && current.pid === pid &&
+      current.processStart === processStart && current.entryPath === entryPath;
+    const authorize = async () => {
+      if (!matches(await readDiscoveryWithRetry(where,options))) throw ipc.failure('owner_changed');
+      const current = await probeOwner(options);
+      if (current.state === 'responding') throw ipc.failure('owner_responding');
+      if (current.state !== 'hung' || current.generation !== generation ||
+          !matches(await readDiscoveryWithRetry(where,options))) throw ipc.failure('owner_changed');
+      options.signal?.throwIfAborted();
+    };
+    await authorize();
+    await options.stopVerified(identity,authorize);
+    // Finish cleanup even if the requesting window closes after shutdown begins.
+    const deadline = Date.now() + (options.deathTimeoutMs || 2000);
+    while (await stateOf(descriptor,options.inspectProcess) !== 'dead') {
+      if (Date.now() >= deadline) throw ipc.failure('recovery_required');
+      await pause(250);
+    }
+    if (!matches(await readDiscoveryWithRetry(where,{...options,signal:undefined}))) throw ipc.failure('owner_unverified');
     if (where.platform !== 'win32' && fs.existsSync(where.address)) {
       if (!(await reclaimSocket(where,{inspectProcess:options.inspectProcess}))) throw ipc.failure('owner_unverified');
     }
     fs.unlinkSync(where.descriptor);
+    options.onRecovered?.(generation);
     return {state:'recovered'};
   });
 }

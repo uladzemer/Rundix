@@ -119,6 +119,33 @@ fs.mkdirSync(artifacts,{recursive:true});
    assert.equal(await page.$('.task-detail'),null);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
    await page.screenshot({path:path.join(artifacts,`mcp-service-${language}-${theme}-${width}.png`),fullPage:true});
+   const healthLabels=language==='ru'
+     ? {running:'Работает',hung:'Не отвечает',restarting:'Перезапускается'}
+     : {running:'Running',hung:'Not responding',restarting:'Restarting'};
+   for(const [state,label] of Object.entries(healthLabels)){
+    await page.evaluate(state=>{
+     Object.assign(window.fixture,{serviceHealth:{state,hungSince:Date.now()-123000},bridgeRunning:state==='running',
+      lastAutomaticRestart:Date.UTC(2026,0,2,8,30)});
+     window.update();
+    },state);
+    assert.equal(await page.$eval('.service-health',node=>node.textContent),
+      (language==='ru'?'Сервис: ':'Service: ')+label+(state==='hung'?' (2:03)':''));
+    assert.match(await page.$eval('.service-last-restart',node=>node.textContent),
+      language==='ru'?/^Последний автоматический перезапуск: .*2026/:/^Last automatic restart: .*2026/);
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+    if(state==='hung' && language==='en' && theme==='light' && width===320){
+     const stop=await page.evaluateHandle(()=>[...document.querySelectorAll('button')].find(button=>button.textContent==='Stop MCP'));
+     assert.equal(await stop.evaluate(node=>node.disabled),false);
+     await stop.evaluate(node=>node.focus());
+     await page.waitForFunction(()=>document.querySelector('.service-hung-elapsed').textContent!==' (2:03)');
+     assert.equal(await stop.evaluate(node=>document.activeElement===node),true);
+     await stop.dispose();
+    }
+    await page.screenshot({path:path.join(artifacts,`mcp-watchdog-${state}-${language}-${theme}-${width}.png`),fullPage:true});
+   }
+   await page.evaluate(()=>{Object.assign(window.fixture,{serviceHealth:{state:null},bridgeRunning:true});window.update();});
+   assert.equal(await page.$('.service-health'),null,'Unknown watchdog state does not imply a responsive service');
+   await page.evaluate(()=>{delete window.fixture.serviceHealth;delete window.fixture.lastAutomaticRestart;window.fixture.bridgeRunning=true;window.update();});
    const restartLabel=language==='ru'?'Перезапустить сервис':'Restart service';
    const restartShot=async state=>{
     if(process.env.RUNDIX_BROWSER_ARTIFACT_DIR)await page.screenshot({path:path.join(artifacts,`mcp-service-${state}-${language}-${theme}-${width}.png`),fullPage:true});
@@ -255,6 +282,6 @@ fs.mkdirSync(artifacts,{recursive:true});
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
    assert.deepEqual(errors,[]);await page.close();
   }
-  console.log('MCP panel browser: RU/EN, dark/light, narrow/wide, safe text, draft/focus retention and action results passed.');
+  console.log('MCP panel browser: watchdog status, RU/EN, dark/light, narrow/wide, safe text, draft/focus retention and action results passed.');
  }finally{await browser.close();}
 })().catch(error=>{console.error('MCP panel browser checks failed:',error.message);process.exitCode=1;});

@@ -29,6 +29,23 @@ function windowBinding(binding) {
 
 function createWindowRpc({generation, tasks,core,migration,retire}) {
   const peers = new Set(), revisions = new Map(), chatRevisions=new Map();
+  function activeTask() {
+    const records = tasks()?.tasks, sessions = core()?.sessions;
+    if (!records || !sessions) return;
+    for (const task of records.values()) if (task.state === 'running' || task.state === 'waiting_approval') return true;
+    for (const session of sessions.values()) if (session.turnId) return true;
+    return false;
+  }
+  function activityChanged() {
+    if (!peers.size) return;
+    const active = activeTask();
+    if (active === undefined) return;
+    for (const peer of peers) {
+      if (peer.windowActivity.active === active) continue;
+      peer.windowActivity = {active,activityRevision:peer.windowActivity.activityRevision+1};
+      try {peer.send({method:'activity.changed',params:{generation,...peer.windowActivity}});} catch {peer.close();}
+    }
+  }
   migration?.onChanged((source,status)=>{for(const peer of peers)if(source===undefined || peer.windowBinding.legacyRoot===source){
     try{peer.send({method:'legacy.changed',params:{generation,status:source===undefined?migration.status(peer.windowBinding.legacyRoot):status}});}catch{peer.close();}
   }});
@@ -46,6 +63,7 @@ function createWindowRpc({generation, tasks,core,migration,retire}) {
     for(const space of migration?.spaces(binding.folders) || [])binding.spaces.set(space.spaceId,space);
     if(peer.closed || peer.signal.aborted)throw failure('service_unavailable');
     peer.windowBinding = binding; peer.subscriptions = new Map();peer.chats=new Map(); peers.add(peer);
+    peer.windowActivity = {active:activeTask(),activityRevision:0};
     peer.once('closed', () => {
       peers.delete(peer);
       for (const spaceId of new Set([...peer.subscriptions.keys(),...peer.chats.values()])) changed(spaceId);
@@ -145,8 +163,9 @@ function createWindowRpc({generation, tasks,core,migration,retire}) {
     if (!subscribed) changed(params.spaceId);
     return snapshot(params.spaceId, limit,peer,params.archiveView===true);
   }
-  return {hello, bound, call, changed,chatChanged,
-    sessionChanged(session){const task=[...tasks().tasks.values()].find(task=>task.sessionKey===session.key);if(task)chatChanged(task);},
+  return {hello, bound, call, changed,
+    taskChanged(task){activityChanged();changed(task.space);chatChanged(task);},
+    sessionChanged(session){activityChanged();const task=[...tasks().tasks.values()].find(task=>task.sessionKey===session.key);if(task)chatChanged(task);},
     chatWindows:taskId=>[...peers].filter(peer=>peer.chats.has(taskId)).length,
     stop() { for (const peer of [...peers]) peer.close(); }};
 }

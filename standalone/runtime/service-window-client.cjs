@@ -41,7 +41,18 @@ class ServiceWindowClient extends EventEmitter {
         throw failure('protocol_incompatible');
       this.spaces=received;this.legacyStatus=peer.binding.legacyStatus;
       this.peer = peer;
+      let activityRevision = -1;
+      const observeActivity = value => {
+        if (this.peer !== peer || typeof value.active !== 'boolean' ||
+            !Number.isSafeInteger(value.activityRevision) || value.activityRevision <= activityRevision) return;
+        activityRevision = value.activityRevision;
+        this.emit('activity',peer.generation,value.active);
+      };
       peer.on('event', (method, params) => {
+        if (this.peer === peer && method === 'activity.changed') {
+          observeActivity(params);
+          return;
+        }
         if(this.peer===peer && method==='legacy.changed'){
           this.legacyStatus=params.status;this.emit('changed');
           if(params.status?.state==='ready')peer.close();return;
@@ -65,14 +76,18 @@ class ServiceWindowClient extends EventEmitter {
         this.emit('changed'); this.emit('status', 'disconnected'); this.reconnect();
       });
       this.emit('hello', peer);
-      await Promise.all(this.spaces.map(space => this.refresh(space.spaceId, peer)));
+      const heartbeat = async () => {
+        const value = await peer.request('service.ping', {}, 5000);
+        if (value.generation !== peer.generation || value.status !== 'ready') throw failure('service_unavailable');
+        if (this.peer !== peer) return;
+        observeActivity(value);
+        this.emit('responsive',peer.generation);
+      };
+      await Promise.all([heartbeat(),...this.spaces.map(space => this.refresh(space.spaceId, peer))]);
       if (this.peer !== peer || peer.closed || this.closed) throw failure('service_unavailable');
       this.delay = 250;
-      this.heartbeat = setInterval(() => {
-        void peer.request('service.ping', {}, 5000).then(value => {
-          if (value.generation !== peer.generation || value.status !== 'ready') peer.close();
-        }, () => peer.close());
-      }, 15000); this.heartbeat.unref?.();
+      this.heartbeat = setInterval(() => {void heartbeat().catch(()=>peer.close());}, 15000);
+      this.heartbeat.unref?.();
       this.emit('status', 'connected');
     } catch (error) {
       peer?.close(); this.reconnect(); throw error;

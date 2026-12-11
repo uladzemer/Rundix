@@ -247,11 +247,12 @@ function activate(context) {
   const serviceMode=vscode.workspace.getConfiguration('rundix').inspect('mcpService')?.globalValue==='service';
   let serviceInstallation=null;
   let serviceClient=null, serviceStarting=null, serviceStartingEpoch=null, serviceSpaceId=null, serviceError=null, serviceDisposed=false, serviceEpoch=0;
-  let serviceRestart=null;
+  let serviceRestart=null, serviceWatchdog=null, serviceRestartHistory=null;
   let serviceStopped=serviceMode && context.globalState.get('mcpServiceStopped',false);
   let serviceWanted=serviceMode && !serviceStopped && context.globalState.get('mcpEnabled',false);
   function closeServiceClient() {
     serviceEpoch++;
+    serviceWatchdog?.dispose();serviceWatchdog=null;
     const client=serviceClient;serviceClient=null;serviceRestart?.cancel();serviceRestart=null;client?.close();serviceSpaceId=null;
     for(const record of serviceChats.values())void postServiceChat(record,null);
     publishMcpPanel(true);broadcast();
@@ -262,6 +263,29 @@ function activate(context) {
       const client=new (require('./runtime/service-window-client.cjs').ServiceWindowClient)({root:serviceInstallation.root,
         legacyRoot:context.globalStorageUri.fsPath,trusted:true,workspaceFolders:(vscode.workspace.workspaceFolders || []).map(folder=>folder.uri.toString())});
       serviceClient=client;
+      const {createServiceWatchdog,restartHistory}=require('./runtime/service-watchdog.cjs');
+      const root=serviceInstallation.root;
+      const history=serviceRestartHistory ||= restartHistory(root);
+      const watchdog=serviceWatchdog=createServiceWatchdog({root,
+        canRecover:()=>serviceClient===client && vscode.workspace.isTrusted && !serviceRestart,
+        async restart(generation) {
+          if (client.peer?.generation===generation) client.peer.close();
+          await client.start();
+          return client.peer?.generation;
+        },
+        onRecovered:generation=>{try{history.mark(generation);}catch{}},
+        onStatus:()=>publishMcpPanel(true),
+        log:code=>{try{require('./runtime/service-headless-host.cjs').boundedLogger(root)({code});}catch{}},
+      });
+      client.on('activity',(generation,active)=>watchdog.observeActivity(generation,active));
+      client.on('responsive',watchdog.observeConnected);
+      client.on('status',status=>{
+        if (status==='connected') {
+          try{history.confirm(client.peer?.generation);}catch{}
+          watchdog.observeConnected(client.peer?.generation);
+        }
+      });
+      watchdog.start();
       const folder=lastEditor && vscode.workspace.getWorkspaceFolder(lastEditor.document.uri);
       if(folder)try{serviceSpaceId=require('./runtime/service-space.cjs').resolveSpace(folder.uri.fsPath).spaceId;}catch{}
       client.on('changed',()=>{if(serviceClient===client)publishMcpPanel();});
@@ -352,9 +376,12 @@ function activate(context) {
     const modelDefaults=panelModels.panelDefaults(key=>vscode.workspace.getConfiguration('rundix').inspect(key)),models=currentPanelModels();
     if(serviceMode){
       if(!vscode.workspace.isTrusted && serviceClient)closeServiceClient();
+      const serviceHealth=serviceWatchdog?.status();
+      const restarting=serviceRestart?.phase==='restarting' || serviceHealth?.state==='restarting';
       return mcpPanelState.serviceSnapshot({client:serviceClient,language:locale.language,installed:serviceInstallation,
-        selectedSpaceId:serviceSpaceId,error:serviceRestart?.phase==='restarting'?null:serviceError,taskChatsAvailable:true,modelDefaults,models,
-        extensionVersion:context.extension.packageJSON.version,restart:serviceRestart});
+        selectedSpaceId:serviceSpaceId,error:restarting?null:serviceError,taskChatsAvailable:true,modelDefaults,models,
+        extensionVersion:context.extension.packageJSON.version,restart:serviceRestart,
+        serviceHealth,lastAutomaticRestart:serviceRestartHistory?.read()});
     }
     let connected=false;
     try{if(core.state.activeConnection?.provider && core.state.account && !core.state.limits.error){connections.assertCurrent(core.state.activeConnection);connected=true;}}catch{}

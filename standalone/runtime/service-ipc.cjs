@@ -150,14 +150,14 @@ class Peer extends EventEmitter {
   }
 }
 
-function accept(socket, {secret, generation, status, call, hello, onAuthenticated, ...options}) {
+function accept(socket, {secret, generation, status, call, hello, onAuthenticated, pingDetails, ...options}) {
   const peer = new Peer(socket, options);
   let nonce, expires;
   peer.authTimer = setTimeout(() => peer.close('auth_failed'), options.authTimeoutMs || 5000);
   peer.handler = async (method, params, context) => {
     if (method === 'service.ping') {
       nonce = randomBytes(32).toString('hex'); expires = Date.now() + 5000;
-      return {generation, status:status(), serverNonce:nonce};
+      return {generation, status:status(), serverNonce:nonce,...(peer.authenticated ? pingDetails?.(peer) : undefined)};
     }
     if (method === 'service.hello') {
       const challenge = nonce; nonce = null;

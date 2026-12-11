@@ -19,7 +19,7 @@ async function runService(options = {}) {
   const rpc = createTaskRpc({providerOptions:options.hostOptions?.providerOptions});
   const root = locations(options).directory;
   const endpoint = await startService({...options, entryPath:__filename, serviceVersion,
-    ipc:{...options.ipc, hello:rpc.hello, getHandlerTimeoutMs:rpc.getHandlerTimeoutMs}, call:rpc.call});
+    ipc:{...options.ipc, hello:rpc.hello, pingDetails:rpc.pingDetails, getHandlerTimeoutMs:rpc.getHandlerTimeoutMs}, call:rpc.call});
   if (endpoint.status !== 'owner') return endpoint;
   const cleanupStop = new AbortController();
   const rootCleanup = cleanupServiceRoot(root,{signal:cleanupStop.signal}).catch(() => 0);

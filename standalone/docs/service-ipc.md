@@ -1,9 +1,8 @@
-# Headless IPC foundation (stage 1, not installed)
+# Headless service IPC
 
-These CommonJS modules use Node built-ins and do not import VS Code. No extension
-commands, launcher, executor, account, task, or provider behavior is wired yet.
-The `.vscodeignore` allowlist is unchanged; the ZIP audit asserts that these four
-modules are absent. This document and synthetic tests are also excluded.
+The IPC modules use Node built-ins and do not import VS Code. The installed
+service and its window/adapter clients use these modules. This document and
+synthetic tests are excluded from the extension package.
 
 ## API
 
@@ -28,15 +27,22 @@ modules are absent. This document and synthetic tests are also excluded.
   and `recoverHung` apply the same bounded discovery-read retry policy.
 - `probeOwner(options)` returns absent/responding/hung/dead/unverified/unknown.
   Failed ping precedes PID and OS process-start verification.
-- `recoverHung({...options, verifyEntry, stopVerified})` is an **explicit** hook.
-  It requires two failed pings, matching PID/start time and a successful trusted
-  entry check. It rechecks discovery and identity before `stopVerified`, waits
-  for confirmed death, then clears stale endpoint/discovery under the startup
-  lease. No automatic killing, spawning, or restart is implemented.
-  The future installed launcher must implement `verifyEntry(descriptor)` against
-  the OS process's installed entry, and `stopVerified(identity)` with a final OS
-  identity check and verified shutdown of registered children. Callback success
-  alone cannot authorize a new turn; child recovery gates belong to integration.
+- `recoverHung({...options, generation, verifyEntry, stopVerified})` is called by
+  the window watchdog after two minutes of continuously observed `hung` for one
+  generation if that window last saw no running task. A running task, an approval
+  wait, an active turn, or missing activity evidence uses ten minutes. Any other
+  probe result or a generation change resets the timer.
+  Recovery repeats the ping and matches the discovery PID/start time and the
+  registered entry against the OS invocation. The startup lease serializes the
+  final failed ping, verified tree shutdown, death confirmation and stale
+  endpoint cleanup. Windows uses verified process handles and Job Objects, with
+  a final ping after preparing the tree. The jobs cover descendants through
+  the live parent chain. Linux/macOS verify the detached service group before
+  signaling it. The window
+  reconnects through normal demand-start. The next connected window confirms the
+  recorded recovery time. Failed shutdown attempts retry after 1, 2, 4, then at most 5 minutes
+  while the owner remains hung. The panel shows the observed status and elapsed
+  hang time. Recovery diagnostics contain fixed codes and timestamps.
 - `service-ipc` exposes low-level `Peer`, `accept`, `dial`, `authenticate`,
   `proof`, size constants, and safe coded errors. A peer emits events only after
   hello. Server `call(method, params, peer, context)` must scope async side effects to its
@@ -103,8 +109,8 @@ as the singleton authority. `EADDRINUSE` returns already_running; no loser write
 discovery. Socket removal requires either a missing descriptor or a proven dead
 owner (including PID reuse), plus an OS connect probe returning ECONNREFUSED
 under the startup lease. A live/unknown owner or listening/unverifiable endpoint
-prevents unlink. Slow recovery ping/entry probes and death polling run outside
-the lease; generation and identity are rechecked before stop and cleanup.
+prevents unlink. Initial recovery probes run outside the lease. Shutdown and
+cleanup revalidate the same discovery identity under the lease.
 Discovery is a bounded version-2 record written through unique temp+rename.
 EPERM/EBUSY/EACCES are retried during startup discovery reads and publication;
 symlink, owner and mode validation failures remain hard security errors.
@@ -131,10 +137,9 @@ Unauthenticated connections expire after 5 s; repeated hello cannot reuse a nonc
 Auth failures trigger discovery reread and fresh connection/ping/hello, with no
 spawn/kill. The secret stays in private discovery and memory, never diagnostics.
 
-D14 launcher spawn, installed-entry verification and child recovery, D15 full
-binding/capability negotiation, D16 periodic heartbeat/reconnect and application
-dispatch remain explicit integration responsibilities. The foundation provides
-the hooks rather than pretending the future service is already installed.
+Launcher demand-start, verified recovery, binding/capability negotiation,
+heartbeat/reconnect and application dispatch are integrated as described in
+[service-headless.md](service-headless.md).
 
 ## Validation
 
@@ -145,6 +150,9 @@ race and starting/ready transition, byte limits and combined frames, partial-fra
 and RPC deadlines, backpressure, ping timeout with PID reuse/unknown identity,
 explicit recovery refusal/success, and idle exit with clients/busy work, rejection
 logging and decline/retry under an injected clock.
+`test/service-watchdog.cjs` covers timing, continuity, backoff and disposal with
+an injected clock. Its Windows fixture races two watchdogs against a synthetic
+multi-level process tree and checks authenticated demand-start after recovery.
 Regression cases cover a shared ping/hello startup deadline, isolated handler
 timeout/work accounting, mixed handler budgets, retryable shutdown after lease
 contention, actual stale socket unlink through injected fs/probe, and transient

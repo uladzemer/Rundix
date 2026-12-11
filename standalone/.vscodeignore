@@ -109,6 +109,8 @@
 !runtime/service-connection.cjs
 !runtime/service-window-rpc.cjs
 !runtime/service-window-client.cjs
+!runtime/service-watchdog.cjs
+!runtime/service-recovery-process.cjs
 !runtime/service-projection.cjs
 !runtime/service-task-chat.cjs
 !runtime/service-migration.cjs

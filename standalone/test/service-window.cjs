@@ -44,7 +44,11 @@ async function main() {
     }}});
     const pa = await adapter(a), pb = await adapter(b);
     const wa = window([a,sub]), wb = window([b]);
+    const activity = [];
+    wb.on('activity',(generation,active)=>activity.push({generation,active}));
     await Promise.all([wa.start(),wb.start()]);
+    assert.deepEqual(activity,[{generation:wb.peer.generation,active:false}]);
+    assert.equal((await pb.request('service.ping',{})).active,undefined,'Adapter ping does not expose window activity');
     assert.equal(wa.spaces.length,1,'Same repository roots collapse');
     const sa = wa.spaces[0].spaceId, sb = wb.spaces[0].spaceId;
     assert.notEqual(sa,sb); assert.equal(sa,pa.binding.spaceId);
@@ -95,6 +99,8 @@ async function main() {
     assert.equal(reloaded.snapshots.get(sa).tasks[0].taskId,ta.taskId);
 
     pendingTask = ta.taskId; task.state = 'waiting_approval'; service.host.mcp.tasks.save(task);
+    await until(()=>activity.at(-1)?.active===true);
+    assert.equal((await wb.peer.request('service.ping',{})).active,true,'Authenticated ping catches up global activity');
     await assert.rejects(wb.call(sb,'continue_task',{requestId:'synthetic-foreign-answer',taskId:ta.taskId,approval:{id:'synthetic-question'}}),{code:'unknown_task'});
     const approval = {requestId:'synthetic-window-answer',taskId:ta.taskId,approval:{id:'synthetic-question',answers:{'synthetic-question':'Synthetic answer'}}};
     await reloaded.call(sa,'continue_task',approval); await reloaded.call(sa,'continue_task',approval);

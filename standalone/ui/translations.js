@@ -1,4 +1,9 @@
 (function(root){const strings={
+  'Сервис: {0}': 'Service: {0}',
+  'Работает': 'Running',
+  'Не отвечает': 'Not responding',
+  'Перезапускается': 'Restarting',
+  'Последний автоматический перезапуск: {0}': 'Last automatic restart: {0}',
   'Последний ход: ': 'Last turn: ',
   "Влить": "Merge",
   "Удалить worktree": "Remove worktree",

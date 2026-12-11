@@ -1,5 +1,12 @@
 # Changelog / История изменений
 
+## 0.4.28 — 2026-12-11
+
+- In service mode, a CLI that stopped or was quarantined after an uncertain sign-in is started again on the next authentication instead of failing every new task until the service is restarted. Reads that are safe to repeat are retried, and the limit poller backs off while the connection is down.
+- A window now watches the background service. A service that stops answering is restarted automatically: after 2 minutes when it was confirmed idle, after 10 minutes otherwise, so running tasks get time to finish. Automatic restarts are limited to one per 15 minutes and three per hour across all windows. The MCP panel shows **Running**, **Not responding** with a timer, **Restarting**, or a pause with the time when restarts resume.
+- The bounded service diagnostics record CLI lifecycle events: exit with its code or signal, restart attempts and their reason, sign-in quarantine, and the provider error code of a failed authentication. No chat text, paths or credentials are recorded.
+- CLI installation retries a directory rename that Windows refuses transiently, and a task status snapshot taken while the session changed is discarded instead of being shown.
+
 ## 0.4.27 — 2026-11-25
 
 - **Clear finished** also archives finished tasks that still carry an input left over from an earlier failed send, and counts them among tasks with unsent text in the confirmation. Automatic archival leaves them in the list.

@@ -34,6 +34,7 @@ class ServiceAppServer extends EventEmitter {
   #cli = null; #starting = null; #authenticated = false; #auth = null;
   #binding = null; #epoch = 0; #options; #authority;
   #authUncertain = false;
+  #replacedGeneration = false;
   #exit = null;
   #ready = false;
   #requests = new Map();
@@ -61,6 +62,10 @@ class ServiceAppServer extends EventEmitter {
     this.executable = executable;
   }
   get binding() { return this.#binding ? {...this.#binding} : null; }
+  get ready() { return this.#ready; }
+  get needsRestart() { return !this.#ready || this.#authUncertain; }
+  get needsAuthentication() { return this.needsRestart || this.#binding.accountRevision === 0; }
+  get replacedGeneration() { return this.#replacedGeneration; }
   get authenticated() { return this.#authenticated; }
   get busy() { return !!(this.#cli?.pending.size || this.#requests.size || this.#auth?.active); }
   get fence() { return {...this.#authority, binding:this.binding}; }
@@ -91,6 +96,7 @@ class ServiceAppServer extends EventEmitter {
       if (this.#epoch !== epoch) throw unavailable('connection_changed');
       this.invalidateProvider(); this.#authUncertain = false; this.#ready = false; this.#confirmedAccountId = null;
       cli = new AppServer(this.#options); this.#cli = cli;
+      this.#replacedGeneration = !!this.#binding;
       this.#binding = {appServerId:randomUUID(), appServerGeneration:randomUUID(),
         accountRevision:0, leaseId:randomUUID(), leaseRevision:1};
       cli.on('disconnected', () => {

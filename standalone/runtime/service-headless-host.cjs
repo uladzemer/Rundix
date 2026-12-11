@@ -13,9 +13,11 @@ const {parseStrict} = require('./service-json.cjs');
 const {boundedRead, actionRequired} = require('./service-provider-config.cjs');
 
 const {plainSettings}=require('./service-settings.cjs');
-const {startupFailure,attempt,ready,remaining,isTaskAttempt,dispatched}=require('./service-readiness.cjs');
+const {startupFailure,attempt,ready,remaining,isTaskAttempt,isReadinessActive,dispatched}=require('./service-readiness.cjs');
 const recovery = require('./task-recovery.cjs');
 const inputRecovery = require('./mcp-input-recovery.cjs');
+const retryableReads = new Set(['account/read', 'account/rateLimits/read', 'config/read', 'model/list',
+  'thread/read', 'thread/resume', 'thread/turns/list', 'thread/items/list']);
 function boundedLogger(root) {
   const directory = path.join(root, 'diagnostics'); fs.mkdirSync(directory, {recursive:true, mode:0o700});
   const file = index => path.join(directory, 'service-' + index + '.log');
@@ -83,6 +85,11 @@ async function createHeadlessHost({root, generation, providerOptions = {}, resol
       if(current && current.space===task.space && (acknowledged?inputRecovery.confirm(current,id):inputRecovery.settle(current,id)))
         mcp.tasks.save(current);
     } catch {logger({code:'host_error'});}
+  }
+  async function authenticateProvider() {
+    logger({code:'provider_auth_started'});
+    try {const result=await ready(()=>provider.authenticate());logger({code:'provider_auth_ready'});return result;}
+    catch(error) {logger({code:'provider_auth_failed'});throw startupFailure(error,'authentication');}
   }
   class HeadlessTransport extends EventEmitter {
     constructor(options) { super(); this.options = options; this.executable = options.executable; this.listeners = []; this.handlesTurnAdmission = true; }
@@ -153,17 +160,39 @@ async function createHeadlessHost({root, generation, providerOptions = {}, resol
         this.emit('disconnected', message);
       });
       on('protocolError', message => this.emit('protocolError', message));
-      try {return await ready(()=>cli.start());}catch(error){throw startupFailure(error,'cli');}
+      try {return await ready(()=>provider.startCli(cli));}catch(error){throw startupFailure(error,'cli');}
     }
     async request(method, params = {}, timeoutMs) {
-      if (!this.cli || disposed) throw actionRequired('PROVIDER_UNAVAILABLE');
+      const cli=this.cli;
+      if (!cli || disposed) {
+        const error=actionRequired('PROVIDER_UNAVAILABLE');
+        throw !disposed && isReadinessActive() ? startupFailure(error,'cli') : error;
+      }
       if (method !== 'turn/start') {
+        const generation=cli.binding?.appServerGeneration;
+        const current=()=>!disposed && this.cli===cli && generation===cli.binding?.appServerGeneration;
+        const assertCurrent=()=>{
+          if (current()) return;
+          const error=actionRequired('PROVIDER_UNAVAILABLE');
+          throw !disposed && isReadinessActive() ? startupFailure(error,'cli') : error;
+        };
         try {
-          const result=await ready(()=>this.cli.request(method, params, timeoutMs));
+          const result=await ready(()=>{
+            assertCurrent();
+            return cli.request(method, params, timeoutMs);
+          });
           if(method==='thread/start' && result?.thread?.id)threadStarts.set(result.thread.id,params);
           return result;
         }
-        catch(error) {logger({code:error?.reason==='connection_changed'?'cli_read_binding_changed':'cli_read_failed',method,providerCode:error?.code});throw error;}
+        catch(error) {
+          logger({code:error?.reason==='connection_changed'?'cli_read_binding_changed':'cli_read_failed',method,providerCode:error?.code});
+          // A read can lose its CLI after successful authentication. Only task
+          // bootstrap may requeue here, while no turn input has been sent.
+          if (!disposed && isReadinessActive() && error?.code==='connection_unavailable' && (!current() || !cli.ready) &&
+            (error.deliveryUncertain===false || retryableReads.has(method)))
+            throw startupFailure(actionRequired('PROVIDER_UNAVAILABLE'),'cli');
+          throw error;
+        }
       }
       const task = taskForThread(params.threadId);
       if (!task || runs.has(params.threadId)) throw Object.assign(actionRequired('BUSY_ACTIVE'), {notSent:true, deliveryUncertain:false});
@@ -297,7 +326,9 @@ async function createHeadlessHost({root, generation, providerOptions = {}, resol
     respond(...args) { return this.cli?.respond(...args); }
     dispose() {
       for (const [event, listener] of this.listeners) this.cli?.removeListener(event, listener);
-      this.listeners = []; this.cli?.dispose(); this.cli = null;
+      // Provider owns the process. Discarding a failed facade cannot stop
+      // recovery or a child shared with another connection attempt.
+      this.listeners = []; this.cli = null;
     }
   }
   core = createSessionCore({paths:{storage:root}, workspaceState, settings, logger:coreLogger, clock,
@@ -311,11 +342,7 @@ async function createHeadlessHost({root, generation, providerOptions = {}, resol
     checkCliUpdates:noop, cliCheckPending:() => true, acceptCli:noop, clearProjectFiles:noop,
     applyPendingMode:async () => {}, taskSessions:() => mcp?.tasks, createTransport:HeadlessTransport});
   core.connections.register('rundix.service', {id:'service-provider', label:'Service provider',
-    authenticate:async () => {
-      logger({code:'provider_auth_started'});
-      try {const result=await ready(()=>provider.authenticate());logger({code:'provider_auth_ready'});return result;}
-      catch(error) {logger({code:'provider_auth_failed'});throw startupFailure(error,'authentication');}
-    }, configure:async () => {throw actionRequired('CLIENT_REQUIRED');}});
+    authenticate:authenticateProvider, configure:async () => {throw actionRequired('CLIENT_REQUIRED');}});
   if (core.connections.selection().id === 'local') core.connections.select('service-provider');
   provider.on('cliGenerationChanged',()=>{
     for(const session of core.sessions.values())session.loaded=false;
@@ -337,6 +364,16 @@ async function createHeadlessHost({root, generation, providerOptions = {}, resol
       adapter.start=(task,input,checkpoint=()=>{})=>attempt(task,checkpoint,()=>start(task,input,checkpoint));
       const assertConnection=adapter.assertConnection;
       adapter.assertConnection=(...args)=>{settings.assertValid();return assertConnection(...args);};
+      const ensureConnection=adapter.ensureConnection;
+      adapter.ensureConnection=async task=>{
+        const selected=await ensureConnection(task);
+        // Existing chats can resume before the shared sender authenticates.
+        if (isReadinessActive() && provider.cli?.needsAuthentication) {
+          await core.connect();
+          if (provider.cli?.needsAuthentication) await authenticateProvider();
+        }
+        return selected;
+      };
       adapter.cancelWait = task => provider.cancelWait({taskId:task.taskId, spaceId:task.space, waitId:task.waitId});
       adapter.status=require('./service-task-status.cjs').createTaskStatus({core,provider,now:()=>clock.now(),status:adapter.status,finishRun,runs});
       return decorateAdapter ? decorateAdapter(adapter) : adapter;

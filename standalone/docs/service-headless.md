@@ -63,9 +63,11 @@ not the provider-v2 implementation and is not used by the window host.
   and return `{kind:'authenticated', accountRevision, fence}` for that binding.
   New revision is current+1; repeat login may echo a current nonzero revision.
 - Provider timeout/loss closes the gate. An outstanding/ambiguous login
-  quarantines the generation until process restart, preventing a late login
-  from changing the account behind a newer proof. Old callbacks cannot open
-  or close a later generation's gate. Authentication is bounded to 70 seconds.
+  quarantines the generation. When the provider is healthy and no turn or idle
+  grant or preparation is active, the next authentication can stop that CLI
+  and start a fresh generation after confirmed child close. The replacement
+  requires a fresh login with the `reconnect` trigger. Old callbacks cannot
+  open or close a later generation's gate. Authentication is bounded to 70 seconds.
 - `invalidateProvider()` closes the gate on provider/config lineage changes;
   the future service must invoke it. `dispose()` requests shutdown; a later
   `start()` waits for confirmed child close, up to five seconds, otherwise
@@ -502,6 +504,15 @@ event. Only confirmed child close terminalizes that generation's exact turn gran
 with the existing confirmedCliExit trigger; unobserved turn IDs remain null.
 The host clears matching run rows, surfaces a stopped task, and releases its slot.
 Restart requires a fresh provider login; no input from an ambiguous send is replayed.
+If a restart is skipped or fails while the provider stays healthy, the next
+authentication can start the CLI after confirmed child close. Concurrent callers
+share startup. Task preparation recovers before resuming an existing thread, and
+failed startup requeues pending input within the existing task readiness budget.
+The limit poller can also request recovery before probing availability. Transport
+failures preserve each task's quota schedule; connection retries start at the
+polling cadence, double up to fifteen minutes and reset after a completed probe.
+`HeadlessTransport.dispose()` only detaches its facade: the provider owns the CLI
+process and stops it on provider loss, recovery and host disposal.
 A failed prepare or reserved dispatch preflight is explicitly notSent with
  deliveryUncertain:false, preserving its recoverable input and releasing reservations.
 

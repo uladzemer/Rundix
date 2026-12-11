@@ -137,12 +137,37 @@ class ServiceProvider extends EventEmitter {
       }
       for(const grant of [...this.#grants.values()].filter(grant=>grant.binding.appServerGeneration===binding.appServerGeneration)){try{this.#revoke(grant);}catch{this.#logFailure();}}
       queueMicrotask(()=>{
-        if(this.#disposed || this.#disposing || this.#lost || this.#cli!==cli || this.#idle || this.#cliRestarting)return;
-        this.#handoverActivity++;
-        this.#cliRestarting=cli.start().then(()=>this.authenticate('reconnect')).catch(()=>{}).finally(()=>{this.#cliRestarting=null;});
+        if(this.#disposed || this.#disposing || this.#lost || this.#cli!==cli || cli.ready ||
+          cli.binding?.appServerGeneration!==binding.appServerGeneration || this.#idle || this.#preparing ||
+          this.#configurationPending || this.#authenticating || this.#cliRestarting || this.#turns.size)return;
+        // Eager recovery is best effort. Later authentication uses the same
+        // startup path even if the exit arrived during an idle transaction.
+        void this.authenticate('reconnect').catch(()=>{});
       });
     });
     return cli;
+  }
+  async startCli(cli) {
+    if (!cli || this.#cli !== cli || this.#lost || this.#disposed || this.#disposing) throw actionRequired('PROVIDER_UNAVAILABLE');
+    if (this.#cliRestarting?.cli === cli) return this.#cliRestarting.promise;
+    if (!cli.needsRestart) return cli.start();
+    if (this.#configurationPending) throw actionRequired('CLIENT_REQUIRED');
+    if (this.#idle || this.#preparing || this.#turns.size) throw actionRequired('BUSY_ACTIVE');
+    this.#checkConfig();
+    const startup = {cli};
+    this.#handoverActivity++;
+    // A running CLI with an ambiguous login cannot issue a new proof. Retire
+    // it without detaching the facade. start() waits for confirmed child close.
+    if (cli.ready) cli.dispose();
+    startup.promise = cli.start().catch(() => { throw actionRequired('PROVIDER_UNAVAILABLE'); }).then(result => {
+      if (this.#cli !== cli || this.#lost || this.#disposed || this.#disposing || cli.needsRestart) throw actionRequired('PROVIDER_UNAVAILABLE');
+      if (cli.replacedGeneration) this.emit('cliGenerationChanged');
+      return result;
+    }).finally(() => {
+      if (this.#cliRestarting === startup) this.#cliRestarting = null;
+    });
+    this.#cliRestarting = startup;
+    return startup.promise;
   }
   #logFailure(){try{this.#options.logger?.({code:'provider_unavailable'});}catch{}}
   #globalCurrent(fence) {
@@ -215,16 +240,17 @@ class ServiceProvider extends EventEmitter {
   }
   async #call(method, params, {fence = this.#cli?.fence || this.authority, idle = null, transaction = null, timeoutMs, selection = false} = {}) {
     this.#handoverActivity++;
-    if (this.#lost || !DEADLINES[method]) throw actionRequired('PROVIDER_UNAVAILABLE');
-    this.#checkConfig();
     const budget = Math.min(timeoutMs ?? DEADLINES[method], DEADLINES[method]);
-    const callCli=this.#cli,callPeer=this.#peer;
+    const callCli=this.#cli,callPeer=this.#peer,needsCli=method==='authenticate' || method==='prepareTurn';
     const parent = {active:true, deadline:Date.now() + budget, method, fence:structuredClone(fence), idle, transaction,
       selectionRevision:this.#selectionRevision, proposed:null, callbackBusy:false};
     try {
+      if (this.#lost || !DEADLINES[method]) throw actionRequired('PROVIDER_UNAVAILABLE');
+      this.#checkConfig();
       const envelope = await this.#peer.request(method, params, fence, budget, {onRequest:id => { parent.id = id; this.#parents.set(id, parent); }});
       if (!parent.active || !this.#globalCurrent(fence) || !equal(envelope.fence, parent.fence) ||
           (selection && parent.selectionRevision !== this.#selectionRevision)) throw rpcError('STALE_FENCE');
+      if (needsCli && callCli.needsRestart) throw actionRequired('PROVIDER_UNAVAILABLE');
       const result = envelope.result;
       if (!isObject(result)) throw actionRequired('PROVIDER_PROTOCOL_INVALID');
       if (!['hello', 'status'].includes(method) && !knownOutcome(result)) throw actionRequired('PROVIDER_PROTOCOL_INVALID');
@@ -267,6 +293,7 @@ class ServiceProvider extends EventEmitter {
       return result;
     } catch (error) {
       if(this.#cli===callCli && this.#peer===callPeer)this.#cli?.invalidateProvider();
+      if(needsCli && this.#cli===callCli && !this.#lost && callCli.needsRestart)throw actionRequired('PROVIDER_UNAVAILABLE');
       if (method === 'handleRequest' && UNAVAILABLE_CODES.includes(error?.code)) throw actionRequired(error.code);
       if (['STALE_FENCE', 'INVALID_REVISION_STEP', 'METHOD_NOT_SUPPORTED'].includes(error?.code)) throw error;
       throw error?.reason === 'action_required' ? error : actionRequired('PROVIDER_UNAVAILABLE');
@@ -318,24 +345,37 @@ class ServiceProvider extends EventEmitter {
     } finally { parent.callbackBusy = false; }
   }
   async authenticate(trigger = 'initial') {
-    if (this.#authenticating) return this.#authenticating;
+    const cli = this.#cli;
     if (this.#configurationPending) throw actionRequired('CLIENT_REQUIRED');
-    if (!this.#cli || this.#lost || !['initial', 'reconnect', 'catalog'].includes(trigger)) throw actionRequired('PROVIDER_UNAVAILABLE');
-    if (this.#account && this.#cli.authenticated && equal(identity(this.#account.binding), identity(this.#cli.binding))) return {kind:'authenticated', accountRevision:this.#account.binding.accountRevision};
-    this.#authenticating = (async () => {
+    if (!cli || this.#lost || this.#disposed || this.#disposing || !['initial', 'reconnect', 'catalog'].includes(trigger)) throw actionRequired('PROVIDER_UNAVAILABLE');
+    if (this.#authenticating?.cli === cli) return this.#authenticating.promise;
+    if (this.#account && cli.authenticated && equal(identity(this.#account.binding), identity(cli.binding))) return {kind:'authenticated', accountRevision:this.#account.binding.accountRevision};
+    const authentication = {cli};
+    authentication.promise = (async () => {
+      if (cli.needsRestart) {
+        await this.startCli(cli);
+        if (this.#cli !== cli || this.#lost || this.#disposed || this.#disposing || cli.needsRestart) throw actionRequired('PROVIDER_UNAVAILABLE');
+        if (this.#configurationPending) throw actionRequired('CLIENT_REQUIRED');
+      }
       const idle = this.#acquireIdle();
       let transaction;
-      try { transaction = this.#cli.beginProviderTransaction({...idle, timeoutMs:70000}); }
+      try { transaction = cli.beginProviderTransaction({...idle, timeoutMs:70000}); }
       catch (error) { this.#revoke(idle); this.#idle = null; throw error; }
-      return this.#call('authenticate', {appServerId:this.#cli.binding.appServerId, trigger}, {idle, transaction, fence:transaction.fence});
-    })();
-    try { return await this.#authenticating; } finally { this.#authenticating = null; }
+      // The transport may already have replaced the CLI before authentication.
+      // Only the first login of a replacement generation is a reconnect.
+      const authTrigger = cli.replacedGeneration && cli.binding.accountRevision === 0 ? 'reconnect' : trigger;
+      return this.#call('authenticate', {appServerId:cli.binding.appServerId, trigger:authTrigger}, {idle, transaction, fence:transaction.fence});
+    })().finally(() => {
+      if (this.#authenticating === authentication) this.#authenticating = null;
+    });
+    this.#authenticating = authentication;
+    return authentication.promise;
   }
   async prepareTurn(task, {mode = 'admit', timeoutMs} = {}) {
     if (!['admit', 'probe'].includes(mode) || !task || !['taskId', 'spaceId', 'attemptId'].every(key => typeof task[key] === 'string' && task[key])) throw actionRequired('PROVIDER_PROTOCOL_INVALID');
     if (this.#preparing || this.#idle || this.#configurationPending) return unavailable('BUSY_ACTIVE', true);
     if(this.#limitBinding && this.#turns.size && equal(this.#limitBinding,identity(this.#cli?.binding)))return unavailable('BUSY_ACTIVE',true);
-    if(this.#lost || this.#recovery || this.#cliRestarting)throw Object.assign(actionRequired('PROVIDER_UNAVAILABLE'),{retryable:true});
+    if(this.#lost || this.#recovery || this.#cliRestarting || this.#authenticating || !this.#cli || this.#cli.needsRestart)throw actionRequired('PROVIDER_UNAVAILABLE');
     if (!this.#account || !this.#cli?.authenticated) throw actionRequired('AUTH_REQUIRED');
     this.#preparing = true;
     let idle, transaction;

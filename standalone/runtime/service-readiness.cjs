@@ -16,6 +16,7 @@ function remaining(){
   const ms=context.deadline-Date.now();if(ms<=0)throw exhausted();return ms;
 }
 function isTaskAttempt(task){const context=scope.getStore();return context?.active===true && context.task===task;}
+function isReadinessActive(){return scope.getStore()?.active===true;}
 // The budget proves only that bootstrap has not sent a model request. After
 // dispatch it must never block acknowledgements, interrupts or reconciliation.
 function dispatched(){const context=scope.getStore();if(context)context.active=false;}
@@ -51,4 +52,4 @@ async function attempt(task,checkpoint,operation){
     throw error;
   }
 }
-module.exports={startupFailure,attempt,ready,remaining,isTaskAttempt,dispatched,MAX_ATTEMPTS,BUDGET_MS,progress};
+module.exports={startupFailure,attempt,ready,remaining,isTaskAttempt,isReadinessActive,dispatched,MAX_ATTEMPTS,BUDGET_MS,progress};

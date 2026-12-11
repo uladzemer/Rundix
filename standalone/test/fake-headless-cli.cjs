@@ -6,6 +6,8 @@ const instance=require('node:crypto').randomUUID();
 const threads = new Map(); let sequence = 0, turnSequence = 0;
 const loaded=new Set();
 let account='primary';
+const loginGate=process.env.RUNDIX_SYNTHETIC_LOGIN_GATE;
+let heldLogin;
 const quotaFile=process.env.RUNDIX_SYNTHETIC_QUOTA_FILE;
 function quota(){try{return JSON.parse(fs.readFileSync(quotaFile,'utf8'));}catch{return {};}}
 const rolloutRoot=process.env.RUNDIX_SYNTHETIC_ROLLOUTS;
@@ -54,7 +56,18 @@ readline.createInterface({input:process.stdin}).on('line', line => {
       return;
     }
   }
-  if (message.method === 'account/login/start') {account=params.chatgptAccountId?.replace('synthetic-chatgpt-','') || 'primary';result = {type:'chatgptAuthTokens'};}
+  if (message.method === 'account/login/start') {
+    account=params.chatgptAccountId?.replace('synthetic-chatgpt-','') || 'primary';
+    result = {type:'chatgptAuthTokens'};
+    if (loginGate && fs.readFileSync(loginGate,'utf8')==='hold') {
+      heldLogin={id:message.id,result};
+      fs.writeFileSync(loginGate,'pending');
+      return;
+    }
+  }
+  if (heldLogin && fs.readFileSync(loginGate,'utf8')==='release') {
+    output(heldLogin);heldLogin=null;
+  }
   if (message.method === 'account/read') result = {account:{type:'chatgpt', planType:'plus'}};
   if (message.method === 'account/rateLimits/read') result = {rateLimits:{primary:{usedPercent:1, windowDurationMins:300, resetsAt:Date.now() / 1000 + 3600}}};
   if (message.method === 'account/rateLimits/read' && quotaFile) {

@@ -1,5 +1,6 @@
 require('./test-isolation.cjs').isolate();
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),os=require('node:os');
+const {mock}=require('node:test');
 const {createHeadlessHost}=require('../runtime/service-headless-host.cjs');
 const {fixture}=require('./service-fixture.cjs');
 async function scenario(parallel, transient=false) {
@@ -38,19 +39,29 @@ async function boundedFailure(code,{recover=false,expire=false,hang=false}={}){
     host=await createHeadlessHost({root,generation:'synthetic-budget',...data.hostOptions});
     const tasks=host.mcp.tasks;clearTimeout(tasks.scheduled);tasks.scheduled=null;tasks.schedule=()=>{};
     let attempts=0;
+    let entered;
+    const started=new Promise(resolve=>{entered=resolve;});
     const start=host.provider.start.bind(host.provider);
     host.provider.start=async()=>{
       attempts++;
-      if(hang)return new Promise(resolve=>{release=resolve;});
+      if(hang)return new Promise(resolve=>{release=resolve;entered();});
       if(recover && attempts>1)return start();
       throw Object.assign(Error('Synthetic bootstrap refusal'),{code,reason:'action_required'});
     };
     const project=path.join(root,'synthetic-project');fs.mkdirSync(project);
     const submitted=await tasks.call('submit_task',{requestId:'synthetic-budget',description:'Synthetic task',acceptanceCriteria:'Synthetic success',projectDirectory:project});
     const task=tasks.tasks.get(submitted.taskId);
-    if(expire || hang)task.serviceReadiness={startedAt:Date.now()-BUDGET_MS+(hang?80:-1),attempts:0};
+    if(expire)task.serviceReadiness={startedAt:Date.now()-BUDGET_MS-1,attempts:0};
+    if(hang)mock.timers.enable({apis:['Date','setTimeout'],now:Date.now()});
     for(let i=0;i<MAX_ATTEMPTS;i++){
-      task.blockedUntil=0;await tasks.tick();await tasks.idle();
+      task.blockedUntil=0;await tasks.tick();
+      if(hang){
+        // The bootstrap enters under a frozen clock. Expire its real readiness
+        // timer only after provider.start has begun.
+        await started;
+        mock.timers.tick(BUDGET_MS);
+      }
+      await tasks.idle();
       if(task.state==='error')break;
       if(recover && attempts===2){
         const deadline=Date.now()+10000;
@@ -71,7 +82,7 @@ async function boundedFailure(code,{recover=false,expire=false,hang=false}={}){
       task.blockedUntil=0;await tasks.tick();await tasks.idle();
       assert.equal(task.state,'error','Terminal tasks do not restart automatically');
     }
-  }finally{release?.();await host?.dispose({force:true});await data.close();fs.rmSync(root,{recursive:true,force:true});}
+  }finally{if(hang)mock.timers.reset();release?.();await host?.dispose({force:true});await data.close();fs.rmSync(root,{recursive:true,force:true});}
 }
 async function cancelAfterDeadline(){
   const {BUDGET_MS}=require('../runtime/service-readiness.cjs');

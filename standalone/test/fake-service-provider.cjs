@@ -15,7 +15,8 @@ const peer = new ProviderPeer({readable:process.stdin, writable:process.stdout, 
   }
   if (method === 'authenticate') {
     counts.authenticate++;
-    if (scenario === 'auth-required') return {kind:'unavailable', code:'AUTH_REQUIRED', retryable:false, retryAfterMs:0, messageKey:'synthetic.auth'};
+    if (scenario === 'auth-required' || scenario === 'require-reconnect-trigger' && params.trigger !== 'reconnect')
+      return {kind:'unavailable', code:'AUTH_REQUIRED', retryable:false, retryAfterMs:0, messageKey:'synthetic.auth'};
     let fence = context.fence, effectiveBinding, login;
     if (scenario === 'reconnect') {
       const {result} = await peer.request('cli/reconnect', {parentRequestId:context.id, owner:{leaseId:fence.binding.leaseId}, binding:fence.binding, idleGrantId:idleGrant?.leaseId}, fence, 5000);
@@ -31,14 +32,14 @@ const peer = new ProviderPeer({readable:process.stdin, writable:process.stdout, 
   }
   if (method === 'prepareTurn') {
     counts.prepareTurn++;
-    if(scenario==='prepare-reconnect'){
+    if(scenario==='prepare-reconnect' || scenario==='prepare-reconnect-check-trigger'){
+      scenario=scenario==='prepare-reconnect-check-trigger'?'require-reconnect-trigger':'ready';
       const {result:reconnected}=await peer.request('cli/reconnect',{parentRequestId:context.id,owner:{leaseId:context.fence.binding.leaseId},
         binding:context.fence.binding,idleGrantId:idleGrant?.leaseId},context.fence,5000);
       const fence={...context.fence,binding:reconnected.effectiveBinding};
       const {result:login}=await peer.request('cli/request',{parentRequestId:context.id,owner:{leaseId:fence.binding.leaseId},
         binding:fence.binding,idleGrantId:idleGrant?.leaseId,method:'account/login/start',
         params:{type:'chatgptAuthTokens',accessToken:'SYNTHETIC_NOT_A_CREDENTIAL',chatgptAccountId:'synthetic-reconnected'}},fence,5000);
-      scenario='ready';
       return {kind:'ready',effectiveBinding:fence.binding,accountRevision:login.nextAccountRevision,authGrantId:login.authGrantId,
         limitsSnapshotId:'synthetic-limits',checkRevision:1,validUntil:Date.now()+60000};
     }

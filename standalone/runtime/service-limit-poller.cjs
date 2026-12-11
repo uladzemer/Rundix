@@ -3,21 +3,23 @@ const {randomUUID} = require('node:crypto');
 const {providerWait} = require('./service-headless-host.cjs');
 const recovery=require('./task-recovery.cjs');
 function createLimitPoller({host, pollMs = 15000, now = Date.now}) {
-  let inFlight = false, closed = false, paused = false, backoff = 60000;
+  let inFlight = false, closed = false, paused = false, backoff = 60000, nextConnectionCheckAt = 0, connectionBackoff = pollMs;
   const waiting = () => [...host.mcp.tasks.tasks.values()].filter(task => task.state === 'waiting_limit' && !task.cancelRequested);
   async function tick() {
     if (closed || paused) return;
     const tasks = waiting();
-    if (closed || inFlight || !tasks.length) return;
+    if (closed || inFlight || !tasks.length || now()<nextConnectionCheckAt) return;
     const due = tasks.find(task => now() >= Math.max(task.nextCheckAt || 0, task.waitingLimit?.resetAt || 0));
     if (!due) return;
     inFlight = true;
     const release=host.mcp.tasks.holdTask?.(due);
     try {
       await host.core.connect();
+      if (host.provider.cli?.needsAuthentication) await host.provider.authenticate();
       const result = await host.provider.prepareTurn({taskId:due.taskId, spaceId:due.space,
         attemptId:randomUUID(), waitId:due.waitId}, {mode:'probe'});
       if (closed) return;
+      connectionBackoff = pollMs;
       if (result.kind === 'ready') {
         backoff = 60000;
         for (const task of waiting()) {
@@ -51,12 +53,11 @@ function createLimitPoller({host, pollMs = 15000, now = Date.now}) {
       if (closed) return;
       const permanent=error.providerOutcome || ['AUTH_REQUIRED','AUTH_REVOKED','STORE_UNAVAILABLE','CLIENT_REQUIRED','PLATFORM_UNSUPPORTED','MIRROR_BUSY','PROVIDER_CONFIG_INVALID','PROVIDER_NOT_CONFIGURED','PROVIDER_INCOMPATIBLE','PROVIDER_PROTOCOL_INVALID'].includes(error.code);
       if(!permanent) {
-        // Transport/restart failure is not an authorization decision. Keep the
-        // durable wait and input, backing off only the cohort actually probed.
-        for(const task of tasks.filter(task=>task.state==='waiting_limit')) {
-          task.nextCheckAt=now()+backoff;host.mcp.tasks.store.write('mcp-task',task.taskId,task);
-        }
-        backoff=Math.min(backoff*2,900000);return;
+        // A failed probe carries no new quota information. Keep each task's
+        // quota schedule intact and back off only the connection retries.
+        nextConnectionCheckAt=now()+connectionBackoff;
+        connectionBackoff=Math.min(connectionBackoff*2,Math.max(pollMs,900000));
+        return;
       }
       const affected=error.providerOutcome?tasks:[due];
       for(const task of affected.filter(task=>task.state==='waiting_limit' && !task.cancelRequested)) {

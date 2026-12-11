@@ -759,6 +759,176 @@ function settledInput(){
   assert.deepEqual(inputRecovery.page(row).unsentInputs,[{id:'synthetic-current',text,possiblyNotDelivered:true}]);
 }
 
+async function recoverAfterAmbiguousLogin(){
+  const directory=project('ambiguous-login'),gate=path.join(directory,'synthetic-login-gate');
+  fs.writeFileSync(gate,'hold');
+  let host,firstLogin=true,oldCliClosed=false,spawnAttempts=0;
+  const data=fixture(directory,{cliEnv:{RUNDIX_SYNTHETIC_LOGIN_GATE:gate},observeCli:()=>{
+    if (++spawnAttempts>1)assert(oldCliClosed,'Replacement must wait for the quarantined child to close');
+  }});
+  const makeCli=data.hostOptions.providerOptions.createCli;
+  data.hostOptions.providerOptions.createCli=options=>{
+    const cli=makeCli(options),begin=cli.beginProviderTransaction.bind(cli);
+    cli.beginProviderTransaction=(...args)=>{
+      const transaction=begin(...args),request=transaction.request;
+      transaction.request=(method,params,budget)=>{
+        if (method==='account/login/start' && firstLogin) {
+          firstLogin=false;
+          return request(method,params,Math.min(budget,200));
+        }
+        return request(method,params,budget);
+      };
+      return transaction;
+    };
+    return cli;
+  };
+  try{
+    host=await createHeadlessHost({root:directory,generation:'synthetic-ambiguous-login',...data.hostOptions});
+    await assert.rejects(host.core.connect());
+    const {provider}=host,cli=provider.cli;
+    const {providerGeneration}=provider.authority,oldGeneration=cli.binding.appServerGeneration;
+    const [providerChild,oldCli]=data.children;
+    assert.equal(cli.ready,true,'The failed connect detaches its facade with the old process still running');
+    assert.equal(cli.authenticated,false);
+    assert.equal((await provider.status()).counts.authenticate,1);
+    oldCli.child.once('close',()=>{oldCliClosed=true;});
+    await cli.request('account/read');
+    assert.equal(fs.readFileSync(gate,'utf8'),'pending','The old child received the timed-out login');
+    fs.writeFileSync(gate,'release');
+    await cli.request('account/read');
+    assert.equal(cli.authenticated,false,'A late login reply cannot open the quarantined generation');
+
+    const tasks=host.mcp.tasks;tasks.schedule=()=>{};
+    const result=await tasks.call('submit_task',{requestId:'synthetic-after-ambiguous-login',description:'Synthetic task',acceptanceCriteria:'Synthetic check',projectDirectory:directory});
+    const row=tasks.get(result.taskId);
+    await step(tasks);
+    assert.notEqual(row.state,'error',row.error);
+    await until(host,()=>row.state==='completed');
+    await oldCli.closed;
+    assert.equal(data.children.length,3);
+    assert.equal(providerChild.child.exitCode,null);
+    assert.equal(provider.authority.providerGeneration,providerGeneration);
+    assert.notEqual(cli.binding.appServerGeneration,oldGeneration);
+    assert.equal((await provider.status()).counts.authenticate,2);
+    console.log('PASS recoverAfterAmbiguousLogin: a timed-out login quarantines the old CLI, and a later task obtains fresh proof.');
+  }finally{await host?.dispose({force:true});await data.close();}
+}
+
+async function keepMutationAckAfterFacadeDisposal(){
+  const directory=project('accepted-mutation'),data=fixture(directory);
+  const {attempt}=require('../runtime/service-readiness.cjs');
+  let host,createdThread;
+  try{
+    host=await createHeadlessHost({root:directory,generation:'synthetic-accepted-mutation',...data.hostOptions});
+    const facade=await host.core.connect(),cli=host.provider.cli,request=cli.request.bind(cli);
+    cli.request=async(method,...args)=>{
+      const result=await request(method,...args);
+      if (method==='thread/start') {
+        createdThread=result.thread.id;
+        host.core.stopAccountServer();
+      }
+      return result;
+    };
+    const result=await attempt({},()=>{},()=>facade.request('thread/start',{cwd:directory}));
+    assert(createdThread);
+    assert.equal(result.thread.id,createdThread,'The accepted mutation keeps its ACK after facade retirement');
+    assert.equal(host.core.state.server,null);
+    await assert.rejects(facade.request('thread/read',{threadId:createdThread}),{code:'PROVIDER_UNAVAILABLE'});
+    console.log('PASS keepMutationAckAfterFacadeDisposal: a successful thread/start is returned even if the facade retires.');
+
+    cli.request=request;
+    const replacement=await host.core.connect();
+    const {AppServer}=require('../runtime/transport.cjs'),receive=AppServer.prototype.receive;
+    let acknowledged=false;
+    AppServer.prototype.receive=function(message){
+      receive.call(this,message);
+      if (message.result?.thread?.id) {acknowledged=true;cli.dispose();}
+    };
+    try{
+      await assert.rejects(attempt({},()=>{},()=>replacement.request('thread/start',{cwd:directory})),error=>
+        error.code==='connection_unavailable' && error.deliveryUncertain===true && !error.notSent && !error.retryable);
+      assert(acknowledged);
+      console.log('PASS preserveUncertainMutationEvidence: a generation change after the ACK cannot report a mutation as unsent.');
+    }finally{AppServer.prototype.receive=receive;}
+  }finally{await host?.dispose({force:true});await data.close();}
+}
+
+async function recoverAfterFailedIdleReconnect(duringRead=false){
+  const directory=project(duringRead?'cli-exit-during-bootstrap-read':'failed-idle-reconnect');
+  const failedSpawns=duringRead?2:3;
+  let host,spawnAttempts=0,oldCliClosed=false;
+  const data=fixture(directory,{observeCli:()=>{
+    spawnAttempts++;
+    if(spawnAttempts>1)assert(oldCliClosed,'Replacement must wait for the old CLI close');
+    if(spawnAttempts>1 && spawnAttempts<=failedSpawns)throw Error('Synthetic CLI spawn failure');
+  }});
+  try{
+    host=await createHeadlessHost({root:directory,generation:'synthetic-failed-reconnect',...data.hostOptions});
+    const tasks=host.mcp.tasks;tasks.schedule=()=>{};
+    const submit=async requestId=>{
+      const result=await tasks.call('submit_task',{requestId,description:'Synthetic task',acceptanceCriteria:'Synthetic check',projectDirectory:directory});
+      return tasks.get(result.taskId);
+    };
+    const warm=await submit('synthetic-warm');
+    await until(host,()=>warm.state==='completed');
+    const warmChatId=warm.chatId;
+    const {provider}=host,cli=provider.cli,facade=host.core.state.server;
+    const {providerGeneration}=provider.authority,oldGeneration=cli.binding.appServerGeneration;
+    const [providerChild,oldCli]=data.children;
+    oldCli.child.once('close',()=>{oldCliClosed=true;});
+    assert.equal(provider.activeTurns,0);
+    await provider.configureByClient({clientId:'synthetic-client',operationId:'synthetic-reconnect',expectedSelectionRevision:1,action:'synthetic',
+      payload:{scenario:duringRead?'prepare-reconnect':'prepare-reconnect-check-trigger'}});
+    const failReconnect=()=>assert.rejects(provider.prepareTurn({taskId:'synthetic-probe',spaceId:'synthetic-space',attemptId:'synthetic-attempt'},{mode:'probe'}));
+    const before=(await provider.status()).counts.authenticate;
+    let next;
+    if(duringRead){
+      const request=cli.request.bind(cli);
+      cli.request=async(method,...args)=>{
+        if(method==='account/read'){
+          cli.request=request;
+          await failReconnect();
+        }
+        return request(method,...args);
+      };
+      await tasks.call('continue_task',{taskId:warm.taskId,requestId:'synthetic-continue-after-read',clarification:'Synthetic continuation'});
+      next=warm;
+      await step(tasks);
+    }else await failReconnect();
+    assert(oldCliClosed);
+    assert.equal(spawnAttempts,2,'The failed idle reconnect gets no background replacement');
+    assert.equal(cli.authenticated,false);
+    assert.equal(await host.core.connect(),facade,'The intentionally retained facade still looks connected to the core');
+    await assert.rejects(facade.request('thread/resume',{threadId:warmChatId}),{code:'connection_unavailable'});
+    if(!duringRead){
+      next=await submit('synthetic-after-cli-exit');
+      await step(tasks);
+    }
+    assert.equal(next.state,'queued',next.error || 'A stopped CLI must requeue before dispatch');
+    assert.equal(next.serviceReadiness.attempts,1);
+    assert.equal(next.recoveryRequired,false);
+    assert.equal(spawnAttempts,failedSpawns,'One spawn attempt per readiness attempt');
+    assert.equal((await provider.status()).counts.authenticate,before,'Login waits until the CLI starts');
+
+    next.blockedUntil=0;
+    if(duringRead)host.core.createSession({key:next.sessionKey}).loaded=false;
+    else host.core.stopAccountServer(); // Require the transport start path to send reconnect after replacing the CLI.
+    await until(host,()=>next.state==='completed');
+    assert.equal(next.serviceReadiness,undefined);
+    assert.equal(spawnAttempts,failedSpawns+1);
+    assert.equal(data.children.length,3);
+    assert.equal(providerChild.child.exitCode,null);
+    assert.equal(providerChild.child.signalCode,null);
+    assert.equal(provider.authority.providerGeneration,providerGeneration);
+    assert.notEqual(cli.binding.appServerGeneration,oldGeneration);
+    assert.equal((await provider.status()).counts.authenticate,before+1,'The replacement requires a fresh provider login');
+    if(duringRead){
+      assert.equal(next.chatId,warmChatId);
+      console.log('PASS retryAfterCliStopsDuringBootstrapRead: readiness retry restarts the CLI and resumes the existing thread.');
+    }else console.log('PASS recoverAfterFailedIdleReconnect: a stopped CLI with a live provider recovers on a later task and requeues a failed spawn.');
+  }finally{await host?.dispose({force:true});await data.close();}
+}
+
 async function resendPlainInput(){
   const directory=project('explicit-plain-resend'),data=fixture(directory),makeCli=data.hostOptions.providerOptions.createCli;
   const text='Synthetic explicit repeat';let host,refused=false,sends=0;
@@ -795,6 +965,10 @@ async function resendPlainInput(){
 }
 
 (async()=>{try{
+  await recoverAfterAmbiguousLogin();
+  await keepMutationAckAfterFacadeDisposal();
+  await recoverAfterFailedIdleReconnect();
+  await recoverAfterFailedIdleReconnect(true);
   await emptyThreadWithNewerInput();
   await emptyThreadServiceRestart();await restartInterruption();await lostEmptyThread();await queuedInput();await windowsAndSlowRecovery();await lightweightStatus();await repeatedLimit();await historyRecovery();await preparingRestart();await generationAndPredispatchExit(false);await generationAndPredispatchExit(true);await freshThreadGenerationChange();
   await exitDuringLimit('clarification-at-limit');await exitDuringLimit('automatic-exit-without-limit');await exitDuringLimit('automatic-exit-with-new-limit');await replyWithQueuedInput(false);await replyWithQueuedInput(true);

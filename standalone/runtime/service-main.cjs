@@ -11,7 +11,7 @@ const serviceVersion = require('../package.json').version;
 function reportStartFailure(options, error, stderr = process.stderr) {
   const safe = value => typeof value === 'string' && /^[A-Za-z0-9_]{1,40}$/.test(value) ? value : null;
   const errorCode = safe(error?.code) || safe(error?.name) || 'Error';
-  try { require('./service-headless-host.cjs').boundedLogger(locations(options).directory)({code:'service_start_failed', errorCode}); }
+  try { require('./service-diagnostics.cjs').boundedLogger(locations(options).directory)({code:'service_start_failed', errorCode}); }
   catch { try { stderr.write('service_start_failed ' + errorCode + '\n'); } catch {} }
 }
 // Singleton is acquired before creating core, provider or CLI.
@@ -51,7 +51,7 @@ async function runService(options = {}) {
     };
     const shutdown=async({retire=false}={})=>{
       cleanupStop.abort();
-      endpoint.pause({allowProbe:retire});rpc.stop();poller.dispose();idle?.dispose();clearTimeout(retry);
+      endpoint.pause();rpc.stop();poller.dispose();idle?.dispose();clearTimeout(retry);
       try{await host.dispose(retire ? {force:true,confirmProviderExit:true} : {force:true});}
       finally{
         if(retire)await closeTransport();

@@ -56,7 +56,7 @@ async function processIdentityAsync(pid, platform = process.platform) {
     const result = processStart ? {state:'alive',processStart} : {state:'unknown'};
     if (pid === process.pid && platform === process.platform && processStart) selfIdentity = result;
     return result;
-  } catch { return {state:'unknown'}; }
+  } catch { return {state:'unknown', reason:'process_inspection_failed'}; }
 }
 // Windows start times are .NET ticks; the CIM fallback differs from Get-Process by sub-millisecond rounding.
 const ticksPattern = /^[0-9]{15,19}$/;

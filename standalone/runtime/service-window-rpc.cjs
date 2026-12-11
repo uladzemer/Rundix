@@ -30,9 +30,14 @@ function windowBinding(binding) {
 function createWindowRpc({generation, tasks,core,migration,retire}) {
   const peers = new Set(), revisions = new Map(), chatRevisions=new Map();
   function activeTask() {
-    const records = tasks()?.tasks, sessions = core()?.sessions;
+    const executor = tasks(), records = executor?.tasks, sessions = core()?.sessions;
     if (!records || !sessions) return;
-    for (const task of records.values()) if (task.state === 'running' || task.state === 'waiting_approval') return true;
+    for (const task of records.values()) {
+      if (task.recoveryRequired || task.needsReconcile || task.state === 'running' || task.state === 'waiting_approval' ||
+          (task.state === 'queued' && executor.starting?.has(task.taskId)) ||
+          (task.state === 'waiting_limit' && (task.limitContinuation?.state === 'pending' || task.nextInput || task.continuations?.length)))
+        return true;
+    }
     for (const session of sessions.values()) if (session.turnId) return true;
     return false;
   }
@@ -164,6 +169,7 @@ function createWindowRpc({generation, tasks,core,migration,retire}) {
     return snapshot(params.spaceId, limit,peer,params.archiveView===true);
   }
   return {hello, bound, call, changed,
+    pingDetails(peer){if(peer.windowActivity)activityChanged();return peer.windowActivity;},
     taskChanged(task){activityChanged();changed(task.space);chatChanged(task);},
     sessionChanged(session){activityChanged();const task=[...tasks().tasks.values()].find(task=>task.sessionKey===session.key);if(task)chatChanged(task);},
     chatWindows:taskId=>[...peers].filter(peer=>peer.chats.has(taskId)).length,

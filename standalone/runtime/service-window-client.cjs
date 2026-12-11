@@ -3,6 +3,7 @@ const {EventEmitter} = require('node:events');
 const {randomUUID} = require('node:crypto');
 const {windowBinding} = require('./service-window-rpc.cjs');
 const {createServiceConnection} = require('./service-connection.cjs');
+const {PING_TIMEOUT_MS} = require('./service-ipc.cjs');
 const failure = code => Object.assign(Error(code), {code});
 const unwrap = response => {
   if (response?.error) throw Object.assign(Error(response.error.message), response.error);
@@ -77,7 +78,7 @@ class ServiceWindowClient extends EventEmitter {
       });
       this.emit('hello', peer);
       const heartbeat = async () => {
-        const value = await peer.request('service.ping', {}, 5000);
+        const value = await peer.request('service.ping', {}, PING_TIMEOUT_MS);
         if (value.generation !== peer.generation || value.status !== 'ready') throw failure('service_unavailable');
         if (this.peer !== peer) return;
         observeActivity(value);

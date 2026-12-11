@@ -641,7 +641,11 @@ class McpTasks {
   idle() { return Promise.all([...this.launches,...this.observations.values()]); }
   launch(task) {
     this.starting.add(task.taskId);
-    const started = this.start(task).catch(()=>{}).finally(()=>{ this.starting.delete(task.taskId); this.schedule(); });
+    const started = this.start(task).catch(()=>{}).finally(()=>{
+      this.starting.delete(task.taskId);
+      if(this.serviceRecovery)try {this.changed?.(task);} catch {}
+      this.schedule();
+    });
     this.launches.add(started); void started.finally(()=>this.launches.delete(started));
   }
   async start(task) {

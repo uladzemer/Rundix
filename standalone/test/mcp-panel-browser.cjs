@@ -17,7 +17,7 @@ fs.mkdirSync(artifacts,{recursive:true});
     window.fixture={language,bridgeRunning:true,connection:{id:'synthetic-pool',label:'Synthetic working pool',external:true},connected:true,tasks:[
      {taskId:'synthetic-active',title:'Synthetic task <img src=x onerror="window.injected=true">',state:'waiting_approval',chatId:'synthetic-chat',projectDirectory:'D:/synthetic-project',progress:'Synthetic progress',pendingRequests:[{id:'synthetic-approval'}],report:{result:'Synthetic result',changedFiles:['synthetic.js'],checks:[{command:'synthetic-test',exitCode:0}],remainingIssues:[]}},
      {taskId:'synthetic-done',title:'Synthetic completed task',state:'completed',chatId:'synthetic-done-chat',projectDirectory:'D:/synthetic-other',report:{result:'Synthetic success',changedFiles:[],checks:['Synthetic check'],remainingIssues:[]}},
-    ]};window.update=()=>window.dispatchEvent(new MessageEvent('message',{data:{type:'mcpState',data:window.fixture}}));
+    ]};window.update=()=>window.dispatchEvent(new MessageEvent('message',{data:{type:'mcpState',data:structuredClone(window.fixture)}}));
    },{language,theme});
    for(const file of ['translations.js','i18n.js','controls.js','mcp-panel.js'])await page.addScriptTag({content:fs.readFileSync(path.join(__dirname,'../ui',file),'utf8')});await page.evaluate(()=>window.update());
    assert.equal(await page.$$('img').then(rows=>rows.length),0);assert.equal(await page.evaluate(()=>window.injected),undefined);
@@ -120,16 +120,16 @@ fs.mkdirSync(artifacts,{recursive:true});
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
    await page.screenshot({path:path.join(artifacts,`mcp-service-${language}-${theme}-${width}.png`),fullPage:true});
    const healthLabels=language==='ru'
-     ? {running:'Работает',hung:'Не отвечает',restarting:'Перезапускается'}
-     : {running:'Running',hung:'Not responding',restarting:'Restarting'};
+     ? {running:'Работает',hung:'Не отвечает',restarting:'Перезапускается',paused:'Не отвечает — автоперезапуск приостановлен'}
+     : {running:'Running',hung:'Not responding',restarting:'Restarting',paused:'Not responding — automatic restart paused'};
    for(const [state,label] of Object.entries(healthLabels)){
     await page.evaluate(state=>{
-     Object.assign(window.fixture,{serviceHealth:{state,hungSince:Date.now()-123000},bridgeRunning:state==='running',
+     Object.assign(window.fixture,{serviceHealth:{state,hungSince:Date.now()-123000,observedAt:Date.now()},bridgeRunning:state==='running',
       lastAutomaticRestart:Date.UTC(2026,0,2,8,30)});
      window.update();
     },state);
     assert.equal(await page.$eval('.service-health',node=>node.textContent),
-      (language==='ru'?'Сервис: ':'Service: ')+label+(state==='hung'?' (2:03)':''));
+      (language==='ru'?'Сервис: ':'Service: ')+label+(['hung','paused'].includes(state)?' (2:03)':''));
     assert.match(await page.$eval('.service-last-restart',node=>node.textContent),
       language==='ru'?/^Последний автоматический перезапуск: .*2026/:/^Last automatic restart: .*2026/);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
@@ -138,10 +138,22 @@ fs.mkdirSync(artifacts,{recursive:true});
      assert.equal(await stop.evaluate(node=>node.disabled),false);
      await stop.evaluate(node=>node.focus());
      await page.waitForFunction(()=>document.querySelector('.service-hung-elapsed').textContent!==' (2:03)');
+     await page.evaluate(()=>{window.fixture.serviceHealth.observedAt=Date.now();window.update();});
      assert.equal(await stop.evaluate(node=>document.activeElement===node),true);
      await stop.dispose();
     }
     await page.screenshot({path:path.join(artifacts,`mcp-watchdog-${state}-${language}-${theme}-${width}.png`),fullPage:true});
+    if(state==='paused'){
+     await page.evaluate(label=>[...document.querySelectorAll('button')].find(button=>button.textContent===label).click(),
+       language==='ru'?'Перезагрузить окно':'Reload window');
+     assert.equal(await page.evaluate(()=>window.calls.at(-1).action),'reloadServiceWindow');
+     await page.evaluate(()=>{
+      window.dispatchEvent(new MessageEvent('message',{data:{type:'mcpResult',ok:true,requestId:window.calls.at(-1).requestId}}));
+      Object.assign(window.fixture.serviceHealth,{hungSince:Date.now()-3600000,observedAt:Date.now()-3600000});
+      window.update();
+     });
+     assert.equal(await page.$eval('.service-hung-elapsed',node=>node.textContent),' (0:15)','Elapsed time is bounded during sleep');
+    }
    }
    await page.evaluate(()=>{Object.assign(window.fixture,{serviceHealth:{state:null},bridgeRunning:true});window.update();});
    assert.equal(await page.$('.service-health'),null,'Unknown watchdog state does not imply a responsive service');

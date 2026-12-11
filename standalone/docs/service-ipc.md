@@ -12,7 +12,8 @@ synthetic tests are excluded from the extension package.
 - `startService({root?, entryPath?, serviceVersion?, call?})` returns either
   `{status:'already_running', connect(options)}` or an owner exposing `ready()`,
   `dispose()`, `clients()`, `busy()`, `broadcast(method, params)`, and `generation`.
-  `clients()` includes connections awaiting authentication; `busy()` counts
+  `clients()` includes regular connections awaiting authentication; probe-only
+  connections accepted during shutdown are excluded. `busy()` counts
   unsettled application RPC work, including work whose connection has closed.
   Only the owner publishes discovery. `starting` is published before returning;
   the future service entry calls `ready()` after its own recovery gates.
@@ -26,23 +27,41 @@ synthetic tests are excluded from the extension package.
   `discovery_unavailable`, distinct from `service_start_timeout`. `probeOwner`
   and `recoverHung` apply the same bounded discovery-read retry policy.
 - `probeOwner(options)` returns absent/responding/hung/dead/unverified/unknown.
-  Failed ping precedes PID and OS process-start verification.
+  Failed ping precedes PID and OS process-start verification. Idle exit and
+  handover still answer pings but reject new hellos. A closed or refused peer
+  at the connection limit is unverified for recovery.
 - `recoverHung({...options, generation, verifyEntry, stopVerified})` is called by
-  the window watchdog after two minutes of continuously observed `hung` for one
-  generation if that window last saw no running task. A running task, an approval
-  wait, an active turn, or missing activity evidence uses ten minutes. Any other
-  probe result or a generation change resets the timer.
-  Recovery repeats the ping and matches the discovery PID/start time and the
-  registered entry against the OS invocation. The startup lease serializes the
-  final failed ping, verified tree shutdown, death confirmation and stale
-  endpoint cleanup. Windows uses verified process handles and Job Objects, with
-  a final ping after preparing the tree. The jobs cover descendants through
-  the live parent chain. Linux/macOS verify the detached service group before
-  signaling it. The window
-  reconnects through normal demand-start. The next connected window confirms the
-  recorded recovery time. Failed shutdown attempts retry after 1, 2, 4, then at most 5 minutes
-  while the owner remains hung. The panel shows the observed status and elapsed
-  hang time. Recovery diagnostics contain fixed codes and timestamps.
+  the window watchdog. Probes use the same 5 s ping timeout as the authenticated
+  heartbeat. Polling is single-flight on a 5 s cadence. The hang timer resets
+  after any non-hung result, change of generation, or more than 15 s between
+  observations. The panel's timer uses the same observation window.
+  The threshold is two minutes with confirmed idle activity in the same
+  generation and ten minutes with active or unknown activity. Disconnect clears
+  the window's idle evidence. Active includes running, waiting for approval,
+  an active turn, a queued task being dispatched, a limit wait with a pending
+  continuation, and any task requiring recovery or reconciliation.
+  The existing startup lease serializes verification, shutdown, cleanup and
+  updates to the shared retry and restart budget. Failed recoveries back off
+  for 1, 2, 4 and at most 5 minutes. Across all windows, at most one automatic
+  restart is authorized per 15 minutes and three per rolling hour. The
+  authorization is persisted before stopping the process so a closed window
+  or ambiguous stop consumes the same budget. The panel shows the paused state
+  and offers Reload Window to reconnect. Reload preserves the shared budget.
+  A verified installed entry may be from an older version. The exact file
+  must be `versions/<version>/runtime/service-main.cjs` under the service root
+  with no symlinks or junctions in that path, and the live invocation must match
+  it and the registered node image. Discovery generation, PID and start time
+  still have to match. After shutdown the connection uses normal demand-start.
+  On Windows the bounded helper verifies process handles, checks IPC before
+  preparing Job Objects and checks it again before termination. Vanished or
+  changed descendants are skipped. If a live descendant cannot be contained
+  or a surviving grandchild is found below a skipped parent, recovery fails
+  with `recovery_required`. Descendants whose intermediate parent vanished
+  before the first snapshot cannot be attributed to this tree. An unavailable
+  or blocked helper leaves the service running and logs a fixed failure code.
+  If the service responds during containment, the helper cancels termination.
+  Windows may retain jobs already assigned to live processes until they exit.
+  Linux/macOS verify the detached service group before signaling it.
 - `service-ipc` exposes low-level `Peer`, `accept`, `dial`, `authenticate`,
   `proof`, size constants, and safe coded errors. A peer emits events only after
   hello. Server `call(method, params, peer, context)` must scope async side effects to its
@@ -109,8 +128,8 @@ as the singleton authority. `EADDRINUSE` returns already_running; no loser write
 discovery. Socket removal requires either a missing descriptor or a proven dead
 owner (including PID reuse), plus an OS connect probe returning ECONNREFUSED
 under the startup lease. A live/unknown owner or listening/unverifiable endpoint
-prevents unlink. Initial recovery probes run outside the lease. Shutdown and
-cleanup revalidate the same discovery identity under the lease.
+prevents unlink. Watchdog observation probes run outside the lease. Recovery
+rechecks discovery before launching the helper and again before termination.
 Discovery is a bounded version-2 record written through unique temp+rename.
 EPERM/EBUSY/EACCES are retried during startup discovery reads and publication;
 symlink, owner and mode validation failures remain hard security errors.

@@ -59,7 +59,7 @@ function createTaskRpc({providerOptions = {}} = {}) {
     });
   }
   return {scope:() => scope.getStore()?.spaceId, signal:() => scope.getStore()?.signal, hello, call,
-    pingDetails:peer=>peer.windowActivity,
+    pingDetails:peer=>windows?.pingDetails(peer),
     changed:task=>windows?.taskChanged(task),sessionChanged:session=>windows?.sessionChanged(session),
     archiveChanged:space=>windows?.changed(space),chatSubscribed:id=>!!windows?.chatWindows(id),
     attach:(value, generation,legacy,retireService) => {

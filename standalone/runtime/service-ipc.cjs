@@ -3,6 +3,7 @@ const net = require('node:net');
 const {EventEmitter} = require('node:events');
 const {randomBytes, createHmac, timingSafeEqual} = require('node:crypto');
 const MAX_FRAME = 1024 * 1024, MAX_QUEUE = 2 * MAX_FRAME;
+const PING_TIMEOUT_MS = 5000;
 const failure = code => Object.assign(new Error(code), {code});
 const proof = (secret, generation, nonce) => createHmac('sha256', secret)
   .update('rundix-service-v1\0' + generation + '\0' + nonce).digest('hex');
@@ -202,4 +203,4 @@ async function authenticate(peer, descriptor, timeoutMs = 5000, deadline = Date.
   peer.call = (method, params = {}, budget) => peer.request(method, {...params, generation:peer.generation}, budget);
   return peer;
 }
-module.exports = {Peer, accept, dial, authenticate, proof, failure, MAX_FRAME, MAX_QUEUE};
+module.exports = {Peer, accept, dial, authenticate, proof, failure, MAX_FRAME, MAX_QUEUE, PING_TIMEOUT_MS};

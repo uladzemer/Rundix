@@ -86,9 +86,10 @@ async function guarded(store, operation, budget = 2000) {
   }
   try { return await operation(); } finally { release(); }
 }
-async function stateOf(descriptor, inspect = processIdentityAsync) {
+async function stateOf(descriptor, inspect = processIdentityAsync, onInspectFailure) {
   if (!descriptor) return 'unknown';
   const current = await inspect(descriptor.pid);
+  if (current.reason === 'process_inspection_failed') onInspectFailure?.();
   return ownerState(descriptor,() => current);
 }
 function connectProbe(address, timeoutMs = 500) {
@@ -125,7 +126,7 @@ async function startService(options = {}) {
   const server = net.createServer(socket => {
     if (stopping && !probing || peers.size >= 64) { socket.destroy(); return; }
     const peer = ipc.accept(socket,{...options.ipc, secret:descriptor.secret, generation:descriptor.generation,
-      status:() => descriptor.status,
+      status:() => peer.probeOnly || (stopping && !peer.authenticated) ? 'stopping' : descriptor.status,
       hello:options.ipc?.hello ? async (...args) => {
         activeHellos++; activity++;
         try { return await options.ipc.hello(...args); } finally { activeHellos--; }
@@ -135,6 +136,7 @@ async function startService(options = {}) {
         activeCalls++; activity++;
         try { return await options.call(...args); } finally { activeCalls--; }
       } : undefined});
+    peer.probeOnly = stopping;
     peers.add(peer); peer.once('closed', () => peers.delete(peer));
   });
   let owner = false;
@@ -154,13 +156,13 @@ async function startService(options = {}) {
   if (!owner) return {status:'already_running', connect:extra => connectService({...options, ...extra})};
   server.on('error', () => { for (const peer of peers) peer.close(); });
   return {status:'owner', generation:descriptor.generation,
-    pause({allowProbe=false}={}) {stopping=true;probing=allowProbe;},
+    pause({allowProbe=true}={}) {stopping=true;probing=allowProbe;},
     resume() {if(!closed && !disposal){stopping=false;probing=false;}},
     ready:() => guarded(store, async () => {
       if (stopping) throw ipc.failure('service_unavailable');
       descriptor.status = 'ready'; await retryFs(() => publish(where,descriptor));
     }),
-    clients:() => peers.size,
+    clients:() => [...peers].filter(peer=>!peer.probeOnly).length,
     busy:() => activeCalls > 0,
     activity:() => activity,
     handoverBusy:(retirePeer) => activeHellos > 0 || activeCalls > (retirePeer ? 1 : 0) ||
@@ -168,7 +170,7 @@ async function startService(options = {}) {
     broadcast(method, params) { for (const peer of peers) if (peer.authenticated) { try { peer.send({method,params:{...params,generation:descriptor.generation}}); } catch { peer.close(); } } },
     dispose() {
       if (disposal) return disposal;
-      stopping = true; probing = false;
+      stopping = true; probing = true;
       // A failed guard acquisition leaves disposal retryable. Keep close under the guard:
       // Node unlinks Unix sockets on server.close, so a new listener must not race it.
       // The descriptor goes first so "descriptor present + pipe missing" (probeOwner: dead) never
@@ -227,12 +229,15 @@ async function probeOwner(options = {}) {
   let peer;
   try {
     peer = await ipc.dial(where.address,{signal:options.signal,connectTimeoutMs:options.pingTimeoutMs || 2000});
-    const ping = await peer.request('service.ping',{},options.pingTimeoutMs || 5000);
+    const ping = await peer.request('service.ping',{},options.pingTimeoutMs || ipc.PING_TIMEOUT_MS);
     return {state:ping.generation === descriptor.generation ? 'responding' : 'unverified',generation:descriptor.generation};
   } catch (error) {
     options.signal?.throwIfAborted();
     if (['EACCES','EPERM'].includes(error?.reason)) return {state:'unverified',generation:descriptor.generation};
-    let state = await stateOf(descriptor,options.inspectProcess);
+    // A responsive endpoint can decline excess peers at the connection limit.
+    if (error?.code === 'service_unavailable' && (peer || ['ECONNRESET','EBUSY','EAGAIN'].includes(error.reason)))
+      return {state:'unverified',generation:descriptor.generation};
+    let state = await stateOf(descriptor,options.inspectProcess,options.onInspectFailure);
     // A live service always holds its pipe/socket. A missing one proves the owner is gone even when the
     // PID is held by an unreadable process; access denied proves nothing and keeps the singleton.
     if (state === 'unverified' && error?.reason === 'ENOENT') state = 'dead';
@@ -246,38 +251,42 @@ async function recoverHung(options = {}) {
   const descriptor = await readDiscoveryWithRetry(where,options);
   if (!descriptor || (options.generation !== undefined && descriptor.generation !== options.generation))
     throw ipc.failure('owner_unverified');
-  const first = await probeOwner(options);
-  if (first.state === 'responding') throw Object.assign(ipc.failure('service_busy'),{reason:'owner_responding'});
   const {pid,processStart,entryPath,generation} = descriptor;
   const identity = {pid,processStart,entryPath};
-  if (first.state !== 'hung' || first.generation !== generation) throw ipc.failure('owner_changed');
-  if (!(await options.verifyEntry(descriptor))) throw ipc.failure('owner_unverified');
   return guarded(store, async () => {
     const matches = current => current?.generation === generation && current.pid === pid &&
       current.processStart === processStart && current.entryPath === entryPath;
-    const authorize = async () => {
+    const authorize = async (initial = false) => {
       if (!matches(await readDiscoveryWithRetry(where,options))) throw ipc.failure('owner_changed');
       const current = await probeOwner(options);
-      if (current.state === 'responding') throw ipc.failure('owner_responding');
+      if (current.state === 'responding') {
+        if (initial) throw Object.assign(ipc.failure('service_busy'),{reason:'owner_responding'});
+        throw ipc.failure('owner_responding');
+      }
       if (current.state !== 'hung' || current.generation !== generation ||
           !matches(await readDiscoveryWithRetry(where,options))) throw ipc.failure('owner_changed');
       options.signal?.throwIfAborted();
     };
-    await authorize();
-    await options.stopVerified(identity,authorize);
-    // Finish cleanup even if the requesting window closes after shutdown begins.
-    const deadline = Date.now() + (options.deathTimeoutMs || 2000);
-    while (await stateOf(descriptor,options.inspectProcess) !== 'dead') {
-      if (Date.now() >= deadline) throw ipc.failure('recovery_required');
-      await pause(250);
-    }
-    if (!matches(await readDiscoveryWithRetry(where,{...options,signal:undefined}))) throw ipc.failure('owner_unverified');
-    if (where.platform !== 'win32' && fs.existsSync(where.address)) {
-      if (!(await reclaimSocket(where,{inspectProcess:options.inspectProcess}))) throw ipc.failure('owner_unverified');
-    }
-    fs.unlinkSync(where.descriptor);
-    options.onRecovered?.(generation);
-    return {state:'recovered'};
+    if (!matches(await readDiscoveryWithRetry(where,options))) throw ipc.failure('owner_changed');
+    const recover = async () => {
+      await authorize(true);
+      if (!(await options.verifyEntry(descriptor))) throw ipc.failure('owner_unverified');
+      await options.stopVerified(identity,authorize);
+      // Finish cleanup even if the requesting window closes after shutdown begins.
+      const deadline = Date.now() + (options.deathTimeoutMs || 2000);
+      while (await stateOf(descriptor,options.inspectProcess) !== 'dead') {
+        if (Date.now() >= deadline) throw ipc.failure('recovery_required');
+        await pause(250);
+      }
+      if (!matches(await readDiscoveryWithRetry(where,{...options,signal:undefined}))) throw ipc.failure('owner_unverified');
+      if (where.platform !== 'win32' && fs.existsSync(where.address)) {
+        if (!(await reclaimSocket(where,{inspectProcess:options.inspectProcess}))) throw ipc.failure('owner_unverified');
+      }
+      fs.unlinkSync(where.descriptor);
+      options.onRecovered?.(generation);
+      return {state:'recovered'};
+    };
+    return options.aroundRecovery ? options.aroundRecovery(recover) : recover();
   });
 }
 module.exports = {locations, currentSid, protectDirectory, readDiscovery, publish, startService, connectService, probeOwner, recoverHung, reclaimSocket};

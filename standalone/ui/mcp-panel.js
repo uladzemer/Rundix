@@ -78,14 +78,17 @@
       health ? health.state : (state.bridgeRunning ? 'running' : null);
     if (!status) return element('p',t('unchecked'),'bridge-status');
     const translate = WorkbenchI18n.t;
-    const labels = {running:'Работает',hung:'Не отвечает',restarting:'Перезапускается'};
+    const labels = {running:'Работает',hung:'Не отвечает',restarting:'Перезапускается',
+      paused:'Не отвечает — автоперезапуск приостановлен'};
     const row = element('p',translate('Сервис: {0}',translate(labels[status])),'bridge-status service-health');
     row.dataset.health = status;
-    if (status === 'hung') row.append(element('span',hungElapsed(),'service-hung-elapsed'));
+    if (status === 'hung' || status === 'paused') row.append(element('span',hungElapsed(),'service-hung-elapsed'));
     return row;
   }
   function hungElapsed() {
-    const seconds = Math.max(0,Math.floor((Date.now()-state.serviceHealth.hungSince)/1000));
+    const {hungSince,observedAt} = state.serviceHealth;
+    const elapsed = Math.min(Date.now(),observedAt+15000)-hungSince;
+    const seconds = Math.max(0,Math.floor(elapsed/1000));
     return ' ('+Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0')+')';
   }
   setInterval(()=>{
@@ -111,6 +114,10 @@
       actions.append(button(t('start'),'start',{},state.bridgeRunning),button(t('stop'),'stop',{},!state.bridgeRunning && !state.serviceRestart && !state.serviceHealth),button(t('config'),'configuration',{},!state.configurationAvailable),button(t('refresh'),'refresh',{},!state.bridgeRunning));
       if(state.serviceCanRestart)actions.append(button(t('restart'),'restartService',{},!!(state.serviceRestart || restartRequestId)));
       controls.append(serviceStatus());
+      if(state.serviceHealth?.state==='paused'){
+        controls.append(element('p',WorkbenchI18n.t('Лимит автоперезапусков сохраняется после перезагрузки окна.'),'muted'));
+        actions.append(button(WorkbenchI18n.t('Перезагрузить окно'),'reloadServiceWindow'));
+      }
       if (state.lastAutomaticRestart) {
         const when = new Intl.DateTimeFormat(state.language,{dateStyle:'medium',timeStyle:'short'}).format(state.lastAutomaticRestart);
         controls.append(element('p',WorkbenchI18n.t('Последний автоматический перезапуск: {0}',when),'service-last-restart muted'));
@@ -219,7 +226,14 @@
   }
   window.addEventListener('message',event=>{
     const message=event.data;
-    if(message?.type==='mcpState'){state=message.data;render();}
+    if(message?.type==='mcpState'){
+      const elapsed=root.querySelector('.service-hung-elapsed');
+      const next=message.data;
+      const withoutObservation=data=>({...data,serviceHealth:{...data.serviceHealth,observedAt:undefined}});
+      const timerOnly=elapsed && next.serviceHealth && JSON.stringify(withoutObservation(state))===JSON.stringify(withoutObservation(next));
+      state=next;
+      if(timerOnly)elapsed.textContent=hungElapsed();else render();
+    }
     if(message?.type==='mcpResult'){
       if(restartRequestId && message.requestId===restartRequestId){
         restartRequestId=null;restartError=!message.ok;render();return;

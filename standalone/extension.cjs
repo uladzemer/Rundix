@@ -266,7 +266,7 @@ function activate(context) {
       const {createServiceWatchdog,restartHistory}=require('./runtime/service-watchdog.cjs');
       const root=serviceInstallation.root;
       const history=serviceRestartHistory ||= restartHistory(root);
-      const watchdog=serviceWatchdog=createServiceWatchdog({root,
+      const watchdog=serviceWatchdog=createServiceWatchdog({root,history,
         canRecover:()=>serviceClient===client && vscode.workspace.isTrusted && !serviceRestart,
         async restart(generation) {
           if (client.peer?.generation===generation) client.peer.close();
@@ -275,11 +275,12 @@ function activate(context) {
         },
         onRecovered:generation=>{try{history.mark(generation);}catch{}},
         onStatus:()=>publishMcpPanel(true),
-        log:code=>{try{require('./runtime/service-headless-host.cjs').boundedLogger(root)({code});}catch{}},
+        log:code=>require('./runtime/service-diagnostics.cjs').boundedLogger(root)({code}),
       });
       client.on('activity',(generation,active)=>watchdog.observeActivity(generation,active));
       client.on('responsive',watchdog.observeConnected);
       client.on('status',status=>{
+        if(status==='disconnected')watchdog.observeDisconnected();
         if (status==='connected') {
           try{history.confirm(client.peer?.generation);}catch{}
           watchdog.observeConnected(client.peer?.generation);
@@ -529,6 +530,9 @@ function activate(context) {
         ...(message.action==='continue'?{clarification:message.clarification}:{})});
       if(client===serviceClient)await client.refresh(spaceId);
       publishMcpPanel(true);return;
+    }
+    if(message.action==='reloadServiceWindow' && serviceMode && serviceWatchdog?.status().state==='paused'){
+      await vscode.commands.executeCommand('workbench.action.reloadWindow');return;
     }
     if(message.action==='connectPool')await connectMcpPool();
     else if(message.action==='start'){if(!serviceMode)await connectMcpPool();await startMcp();}

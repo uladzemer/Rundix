@@ -5,6 +5,7 @@ const { Readable, Transform } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
+const { setTimeout: delay } = require("node:timers/promises");
 const { findCli } = require("./transport.cjs");
 const locale = require("../ui/i18n.js");
 const manifest = require("./cli-manifest.json");
@@ -53,6 +54,18 @@ function installed(location) {
     );
   } catch {
     return false;
+  }
+}
+async function renameInstallDirectory(from, to) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.renameSync(from, to);
+      return;
+    } catch (error) {
+      // Windows can briefly deny directory renames while a file is in use.
+      if (attempt === 4 || !["EPERM", "EBUSY"].includes(error.code)) throw error;
+      await delay(50 * 2 ** attempt);
+    }
   }
 }
 async function install({
@@ -111,6 +124,7 @@ async function install({
       ),
     );
   const stage = path.join(rootPath, ".install-" + nonce);
+  let preserveStage = false;
   try {
     if (installed(location)) return location.executable;
     fs.mkdirSync(stage);
@@ -200,10 +214,17 @@ async function install({
     // Quarantine only the exact managed version under the install lock, after
     // its replacement has passed verification. Stage cleanup removes it safely.
     const broken = path.join(stage, "broken");
-    if (fs.existsSync(location.directory)) fs.renameSync(location.directory, broken);
-    try { fs.renameSync(unpack, location.directory); }
-    catch (error) {
-      if (fs.existsSync(broken)) fs.renameSync(broken, location.directory);
+    const replacing = fs.existsSync(location.directory);
+    if (replacing) await renameInstallDirectory(location.directory, broken);
+    try {
+      await renameInstallDirectory(unpack, location.directory);
+    } catch (error) {
+      if (replacing) {
+        // Keep the previous directory if rollback itself still fails after retries.
+        preserveStage = true;
+        await renameInstallDirectory(broken, location.directory);
+        preserveStage = false;
+      }
       throw error;
     }
     return location.executable;
@@ -223,6 +244,7 @@ async function install({
   } finally {
     // Only remove the exact staging directory created by this invocation.
     if (
+      !preserveStage &&
       path.dirname(stage) === rootPath &&
       path.basename(stage) === ".install-" + nonce
     )

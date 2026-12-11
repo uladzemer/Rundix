@@ -73,7 +73,26 @@ const manifest = require("../runtime/cli-manifest.json");
     fs.writeFileSync(path.join(layout(root, 'win32', 'x64').directory, 'synthetic-leftover'), 'broken');
     await assert.rejects(install({...options, verify: async () => { throw Error('synthetic verification failure'); }}));
     assert.ok(fs.existsSync(path.join(layout(root, 'win32', 'x64').directory, 'synthetic-leftover')), 'Failed repair preserves the broken cache');
-    assert.equal(await install(options), a);
+    const destination = layout(root, "win32", "x64").directory;
+    const rename = fs.renameSync;
+    let injected = false;
+    const previousDownloads = downloads;
+    const previousChecks = checks;
+    try {
+      fs.renameSync = (from, to) => {
+        if (!injected && path.basename(from) === "unpacked" && to === destination) {
+          injected = true;
+          throw Object.assign(Error("Synthetic Windows rename lock"), { code: "EPERM" });
+        }
+        return rename(from, to);
+      };
+      assert.equal(await install(options), a);
+    } finally {
+      fs.renameSync = rename;
+    }
+    assert.ok(injected);
+    assert.equal(downloads, previousDownloads + 1);
+    assert.equal(checks, previousChecks + 1);
     assert.ok(fs.existsSync(a));
     assert.equal(fs.existsSync(path.join(layout(root, 'win32', 'x64').directory, 'synthetic-leftover')), false);
     assert.deepEqual(fs.readdirSync(root), [path.basename(layout(root, 'win32', 'x64').directory)]);

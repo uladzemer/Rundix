@@ -23,11 +23,12 @@ function createTaskStatus({core,provider,now=Date.now,status,finishRun,runs}) {
         const active=provider.cli?.binding;
         return core.state.server===server && active?.appServerGeneration===owner && active?.accountRevision===binding?.accountRevision;
       };
-      if(attempt && attempt.threadId!==session.id)throw Object.assign(Error('Status thread changed.'),{code:'stale_instance'});
+      const {id:threadId,busy:wasBusy,turnId,lastStartedTurnId,lastTurnStatus}=session;
+      if(attempt && attempt.threadId!==threadId)throw Object.assign(Error('Status thread changed.'),{code:'stale_instance'});
       let thread;
       if(changed || !session.loaded) {
         let result;
-        try { result=await server.request('thread/resume',await core.resumeOptions(session,session.id),STATUS_TIMEOUT_MS); }
+        try { result=await server.request('thread/resume',await core.resumeOptions(session,threadId),STATUS_TIMEOUT_MS); }
         catch(error) {
           // No turn ever reached this thread: the input is unsent and a send starts a fresh one.
           // Even an ambiguous 'dispatching' start is safe: an accepted turn would have written a rollout.
@@ -38,16 +39,26 @@ function createTaskStatus({core,provider,now=Date.now,status,finishRun,runs}) {
         }
         thread=result.thread;
       } else {
-        const result=await server.request('thread/read',{threadId:session.id,includeTurns:false},STATUS_TIMEOUT_MS);
+        const result=await server.request('thread/read',{threadId,includeTurns:false},STATUS_TIMEOUT_MS);
         thread=result.thread;
       }
-      const turns=await server.request('thread/turns/list',{threadId:session.id,limit:1,sortDirection:'desc',itemsView:'summary'},STATUS_TIMEOUT_MS);
+      const turns=await server.request('thread/turns/list',{threadId,limit:1,sortDirection:'desc',itemsView:'summary'},STATUS_TIMEOUT_MS);
       if(!current())throw Object.assign(Error('Status binding changed.'),{code:'stale_instance'});
       const last=turns.data?.[0],busy=thread?.status?.type==='active';
+      let page;
       if(!busy) {
         // Reports are needed once at terminal reconciliation, not while tools run.
-        const page=await server.request('thread/items/list',{threadId:session.id,limit:20,sortDirection:'desc'},STATUS_TIMEOUT_MS);
+        page=await server.request('thread/items/list',{threadId,limit:20,sortDirection:'desc'},STATUS_TIMEOUT_MS);
         if(!current())throw Object.assign(Error('Status binding changed.'),{code:'stale_instance'});
+      }
+      // A typed start or completion can change or evict this session while the
+      // reads are in flight. Let the scheduler read again before applying a snapshot.
+      if(core.sessions.get(task.sessionKey)!==session || session.id!==threadId || session.busy!==wasBusy ||
+        session.turnId!==turnId || session.lastStartedTurnId!==lastStartedTurnId || session.lastTurnStatus!==lastTurnStatus){
+        task.needsReconcile=true;
+        return {done:false,pending:task.state==='waiting_approval',progress:task.progress};
+      }
+      if(!busy) {
         const items=new Map(session.items.map(item=>[item.id,item]));
         for(const entry of (page.data || []).slice().reverse())items.set(entry.id,readItem(entry));
         session.items=[...items.values()].slice(-200);

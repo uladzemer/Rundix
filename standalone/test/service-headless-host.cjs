@@ -2,16 +2,24 @@ require('./test-isolation.cjs').isolate();
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), os = require('node:os');
 const {spawn} = require('node:child_process');
-const {once} = require('node:events');
+const {EventEmitter, on, once} = require('node:events');
 const {createHeadlessHost, plainSettings, boundedLogger} = require('../runtime/service-headless-host.cjs');
 const {ServiceAppServer} = require('../runtime/service-cli.cjs');
 const {install} = require('./service-provider-fixture.cjs');
 const {runService} = require('../runtime/service-main.cjs');
 const {connectService} = require('../runtime/service-endpoint.cjs');
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function waitForRecovery(tasks, changes, taskId) {
+  const settled = task => !task.recoveryRequired && ['completed', 'error', 'cancelled'].includes(task.state);
+  if (settled(tasks.get(taskId))) return;
+  for await (const [task] of on(changes, 'changed', {signal:AbortSignal.timeout(10000)})) {
+    if (task.taskId === taskId && settled(task)) return;
+  }
+}
 async function main() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rundix-headless-host-synthetic-'));
-  const children = []; let host, service, peer, loseAck = false, lateAck = false;
+  const children = []; let host, service, peer, loseAck = false, lateAck = false, lostAcks = 0;
+  const taskChanges = new EventEmitter();
   const launch = (executable, args, options) => {
     const child = spawn(executable, args, options); children.push({child, closed:once(child, 'close')}); return child;
   };
@@ -46,6 +54,7 @@ async function main() {
     await settingsModule.writeServiceSettings(root,key=>({globalValue:{mcpMaxParallelTasks:1,mcpAccessMode:'manual',
       mcpDefaultModel:'synthetic-model',mcpDefaultEffort:'medium'}[key]}));
     host = await createHeadlessHost({root, generation:'synthetic-service', resolveCli:async () => process.execPath,
+      taskOptions:{changed:task => taskChanges.emit('changed', task)},
       providerOptions:{configPath:installed.configPath, verifyPrivate:() => {}, spawnProcess:launch,
         createCli:options => {
           const cli = new ServiceAppServer({...options, spawnProcess:(_exe, argv, opts) => {
@@ -54,15 +63,24 @@ async function main() {
           }});
           const request = cli.request.bind(cli);
           cli.request = async (...args) => {
-            const result = await request(...args);
-            if (loseAck && args[0] === 'turn/start') {
-              loseAck = false;
-              setTimeout(() => cli.emit('notification', {method:'turn/completed', params:{threadId:args[1].threadId,
-                turn:{id:'synthetic-stale-turn', status:'completed'}}}), lateAck ? 80 : 5);
-              if (lateAck) await pause(120);
-              throw Object.assign(Error('Synthetic lost ACK'), {deliveryUncertain:true});
+            if (!loseAck || args[0] !== 'turn/start') return request(...args);
+            loseAck = false;
+            const threadId = args[1].threadId;
+            const expectedEvent = lateAck ? 'turn/completed' : 'turn/started';
+            const notifications = on(cli, 'notification', {signal:AbortSignal.timeout(10000)});
+            try {
+              const result = await request(...args);
+              for await (const [message] of notifications) {
+                if (message.method === expectedEvent && message.params.threadId === threadId &&
+                    message.params.turn?.id === result.turn.id) break;
+              }
+              cli.emit('notification', {method:'turn/completed', params:{threadId,
+                turn:{id:'synthetic-stale-turn', status:'completed'}}});
+            } finally {
+              await notifications.return();
             }
-            return result;
+            lostAcks++;
+            throw Object.assign(Error('Synthetic lost ACK'), {deliveryUncertain:true});
           };
           return cli;
         }}});
@@ -83,18 +101,19 @@ async function main() {
     loseAck = true;
     const unknown = await host.mcp.tasks.call('submit_task', {requestId:'synthetic-lost-ack', description:'Synthetic ambiguous send', acceptanceCriteria:'Synthetic terminal', projectDirectory:project});
     await host.mcp.tasks.tick(); await host.mcp.tasks.idle();
-    // Wait for the reconciliation instead of a fixed delay: a loaded machine needs more than 150 ms.
-    for(let i=0;i<60;i++){
-      await pause(50); await host.mcp.tasks.tick(); await host.mcp.tasks.idle();
-      if(i>=2 && !host.provider.activeTurns && !host.mcp.tasks.get(unknown.taskId).recoveryRequired)break;
-    }
+    await waitForRecovery(host.mcp.tasks, taskChanges, unknown.taskId);
     assert.equal(host.provider.activeTurns, 0, 'Typed start+completion release a grant despite a lost ACK');
     assert.equal(host.mcp.tasks.get(unknown.taskId).recoveryRequired, false);
+    assert.equal(host.mcp.tasks.get(unknown.taskId).state, 'completed');
+    assert.equal(lostAcks, 1);
     loseAck = true; lateAck = true;
     const delayed = await host.mcp.tasks.call('submit_task', {requestId:'synthetic-buffered-ack', description:'Synthetic delayed ACK', acceptanceCriteria:'Synthetic terminal', projectDirectory:project});
-    await host.mcp.tasks.tick(); await host.mcp.tasks.idle(); await host.mcp.tasks.tick(); await host.mcp.tasks.idle();
+    await host.mcp.tasks.tick(); await host.mcp.tasks.idle();
+    await waitForRecovery(host.mcp.tasks, taskChanges, delayed.taskId);
     assert.equal(host.provider.activeTurns, 0, 'A stale event after real completion cannot overwrite buffered terminal evidence');
     assert.equal(host.mcp.tasks.get(delayed.taskId).recoveryRequired, false);
+    assert.equal(host.mcp.tasks.get(delayed.taskId).state, 'completed');
+    assert.equal(lostAcks, 2);
     const log = boundedLogger(root); log({code:'service_started', text:'SYNTHETIC_IGNORED_TEXT'}); log('SYNTHETIC_IGNORED_TEXT');
     log({code:'turn_outcome',outcome:{attempt:1,account:1,model:1,status:'failed',category:'serverOverloaded',transition:'account_changed',fast:false,elapsedSeconds:3,text:'SYNTHETIC_IGNORED_TEXT'}});
     const logs = fs.readFileSync(path.join(root, 'diagnostics', 'service-0.log'), 'utf8');

@@ -87,6 +87,27 @@ async function lightweightStatus(){
   assert(reads.every(read=>read.timeout===STATUS_TIMEOUT_MS));
   fail=true;now+=MISSING_EVENTS_MS+1;await assert.rejects(()=>status(row),{code:'rejected'});
   assert.equal(s.busy,true,'A timed-out long-thread read cannot erase the observed active turn');
+  row.needsReconcile=true;
+  let completed=false;
+  server.request=async method=>{
+    if(method==='thread/read')return {thread:{status:{type:completed?'idle':'active'}}};
+    if(method==='thread/turns/list'){
+      if(!completed){
+        completed=true;
+        // A typed completion arrived after the thread snapshot, before the turn list.
+        Object.assign(s,{busy:false,turnId:null,lastTurnStatus:'completed'});
+      }
+      return {data:[{id:'synthetic-active',status:'completed'}]};
+    }
+    assert.equal(method,'thread/items/list');
+    return {data:[]};
+  };
+  await status(row);
+  assert.equal(s.busy,false,'An in-flight active snapshot cannot resurrect a completed turn');
+  assert.equal(s.turnId,null);
+  assert.equal(row.needsReconcile,true,'A superseded snapshot must leave reconciliation pending');
+  assert.equal((await status(row)).done,true);
+  assert.equal(row.needsReconcile,false);
   let rejectRead,starts=0;
   const tasks=harness('unblocked-reads',true,{status:async value=>value.taskId===row.taskId?new Promise((_,reject)=>{rejectRead=reject;}):{done:false},start:async()=>{starts++;}},Date.now,()=>2);
   try{

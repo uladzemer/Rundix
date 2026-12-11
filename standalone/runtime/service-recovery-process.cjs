@@ -245,8 +245,9 @@ async function verifyProcess(root, identity, authorize, signal) {
   } catch (error) {
     // OS queries can report invocation strings and paths. Keep errors coded.
     if (['owner_responding','owner_changed','discovery_unavailable','ipc_security_unavailable','watchdog_ineligible',
+      'watchdog_history_unavailable','watchdog_history_corrupt',
       'watchdog_backoff','watchdog_paused','watchdog_helper_failed','recovery_required'].includes(error.code))
-      throw failure(error.code);
+      throw Object.assign(failure(error.code),error.code === 'watchdog_paused' ? {resumeAt:error.resumeAt} : undefined);
     throw failure('owner_unverified');
   }
 }

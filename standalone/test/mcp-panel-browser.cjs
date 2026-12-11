@@ -124,7 +124,8 @@ fs.mkdirSync(artifacts,{recursive:true});
      : {running:'Running',hung:'Not responding',restarting:'Restarting',paused:'Not responding — automatic restart paused'};
    for(const [state,label] of Object.entries(healthLabels)){
     await page.evaluate(state=>{
-     Object.assign(window.fixture,{serviceHealth:{state,hungSince:Date.now()-123000,observedAt:Date.now()},bridgeRunning:state==='running',
+     Object.assign(window.fixture,{serviceHealth:{state,hungSince:Date.now()-123000,observedAt:Date.now(),
+      resumeAt:Date.UTC(2026,0,2,10,30)},bridgeRunning:state==='running',
       lastAutomaticRestart:Date.UTC(2026,0,2,8,30)});
      window.update();
     },state);
@@ -144,6 +145,8 @@ fs.mkdirSync(artifacts,{recursive:true});
     }
     await page.screenshot({path:path.join(artifacts,`mcp-watchdog-${state}-${language}-${theme}-${width}.png`),fullPage:true});
     if(state==='paused'){
+     assert.match(await page.$eval('.service-resume-at',node=>node.textContent),
+      language==='ru'?/^Автоперезапуск снова доступен с .*2026/:/^Automatic restart available again at .*2026/);
      await page.evaluate(label=>[...document.querySelectorAll('button')].find(button=>button.textContent===label).click(),
        language==='ru'?'Перезагрузить окно':'Reload window');
      assert.equal(await page.evaluate(()=>window.calls.at(-1).action),'reloadServiceWindow');
@@ -157,6 +160,9 @@ fs.mkdirSync(artifacts,{recursive:true});
    }
    await page.evaluate(()=>{Object.assign(window.fixture,{serviceHealth:{state:null},bridgeRunning:true});window.update();});
    assert.equal(await page.$('.service-health'),null,'Unknown watchdog state does not imply a responsive service');
+   await page.evaluate(()=>{window.fixture.serviceHealth.inspectionFailed=true;window.update();});
+   assert.equal(await page.$eval('.service-inspection-failed',node=>node.textContent),
+    language==='ru'?'Не удалось проверить процесс сервиса':'Could not verify the service process');
    await page.evaluate(()=>{delete window.fixture.serviceHealth;delete window.fixture.lastAutomaticRestart;window.fixture.bridgeRunning=true;window.update();});
    const restartLabel=language==='ru'?'Перезапустить сервис':'Restart service';
    const restartShot=async state=>{

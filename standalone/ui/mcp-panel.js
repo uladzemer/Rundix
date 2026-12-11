@@ -114,8 +114,13 @@
       actions.append(button(t('start'),'start',{},state.bridgeRunning),button(t('stop'),'stop',{},!state.bridgeRunning && !state.serviceRestart && !state.serviceHealth),button(t('config'),'configuration',{},!state.configurationAvailable),button(t('refresh'),'refresh',{},!state.bridgeRunning));
       if(state.serviceCanRestart)actions.append(button(t('restart'),'restartService',{},!!(state.serviceRestart || restartRequestId)));
       controls.append(serviceStatus());
+      if(state.serviceHealth?.inspectionFailed)
+        controls.append(element('p',WorkbenchI18n.t('Не удалось проверить процесс сервиса'),'service-inspection-failed muted'));
       if(state.serviceHealth?.state==='paused'){
-        controls.append(element('p',WorkbenchI18n.t('Лимит автоперезапусков сохраняется после перезагрузки окна.'),'muted'));
+        if(state.serviceHealth.resumeAt){
+          const when = new Intl.DateTimeFormat(state.language,{dateStyle:'medium',timeStyle:'medium'}).format(state.serviceHealth.resumeAt);
+          controls.append(element('p',WorkbenchI18n.t('Автоперезапуск снова доступен с {0}',when),'service-resume-at muted'));
+        }
         actions.append(button(WorkbenchI18n.t('Перезагрузить окно'),'reloadServiceWindow'));
       }
       if (state.lastAutomaticRestart) {

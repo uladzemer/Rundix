@@ -87,7 +87,7 @@ class ServiceWindowClient extends EventEmitter {
       await Promise.all([heartbeat(),...this.spaces.map(space => this.refresh(space.spaceId, peer))]);
       if (this.peer !== peer || peer.closed || this.closed) throw failure('service_unavailable');
       this.delay = 250;
-      this.heartbeat = setInterval(() => {void heartbeat().catch(()=>peer.close());}, 15000);
+      this.heartbeat = setInterval(() => {void heartbeat().catch(()=>peer.close());}, this.options.heartbeatIntervalMs ?? 15000);
       this.heartbeat.unref?.();
       this.emit('status', 'connected');
     } catch (error) {

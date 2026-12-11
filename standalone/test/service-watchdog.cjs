@@ -8,12 +8,14 @@ const net = require('node:net');
 const {createRequire} = require('node:module');
 const vm = require('node:vm');
 const {setTimeout:delay} = require('node:timers/promises');
-const {createServiceWatchdog,restartHistory} = require('../runtime/service-watchdog.cjs');
+const {createServiceWatchdog,restartHistory,observeWindow} = require('../runtime/service-watchdog.cjs');
 const {locations,probeOwner,recoverHung,publish,startService} = require('../runtime/service-endpoint.cjs');
 const {processIdentityAsync} = require('../runtime/service-process.cjs');
 const {recoveryProcess} = require('../runtime/service-recovery-process.cjs');
 const {createWindowRpc} = require('../runtime/service-window-rpc.cjs');
 const {createServiceConnection} = require('../runtime/service-connection.cjs');
+const {ServiceWindowClient} = require('../runtime/service-window-client.cjs');
+const {SessionStore} = require('../runtime/store.cjs');
 const generation = 'synthetic-owner';
 const testRoot = name=>path.join(process.env.RUNDIX_SERVICE_ROOT,'watchdog-'+name);
 
@@ -33,7 +35,47 @@ function fixture({active = false, recover, restart, probe, ...options} = {}) {
   watchdog.observeActivity(generation,active);
   function tick(ms){time=ms;return watchdog.tick();}
   return {watchdog,calls,status,owner(value,key=generation){owner={state:value,generation:key};},
+    elapse(ms){time+=ms;},
     tick,async advance(ms){while(time+5000<ms) await tick(time+5000);await tick(ms);}};
+}
+
+async function heartbeatDisconnect(respondsAfterDisconnect) {
+  const root=testRoot(respondsAfterDisconnect?'heartbeat-responding':'heartbeat-hung');
+  let serverPeer;
+  const service=await startService({root,ipc:{
+    hello:()=>({spaces:[],capabilities:['spaceSnapshot.v1']}),
+    onAuthenticated:peer=>{serverPeer=peer;},
+    pingDetails:()=>({active:false,activityRevision:0})
+  }});
+  const client=new ServiceWindowClient({root,trusted:true,workspaceFolders:[],heartbeatIntervalMs:1000});
+  client.reconnect=()=>{}; // Keep the synthetic window offline after the failed heartbeat.
+  const watch=fixture({active:null,probe:async()=>watchdogOwner});
+  let watchdogOwner={state:'hung',generation:service.generation};
+  observeWindow(client,watch.watchdog);
+  try {
+    await service.ready();
+    await client.start();
+    const disconnected=new Promise(resolve=>client.on('status',status=>{if(status==='disconnected')resolve();}));
+    serverPeer.socket.pause(); // The regular heartbeat must time out and close the real peer.
+    await Promise.race([disconnected,delay(8000,undefined,{ref:false}).then(()=>assert.fail('heartbeat did not disconnect'))]);
+    assert.equal(client.peer,null);
+    if (respondsAfterDisconnect) {
+      watchdogOwner=await probeOwner({root});
+      assert.equal(watchdogOwner.state,'responding');
+      await watch.tick(0);
+      watchdogOwner={state:'hung',generation:service.generation};
+    }
+    const threshold=respondsAfterDisconnect?600000:120000;
+    await watch.tick(0);
+    await watch.advance(threshold-1);
+    assert.deepEqual(watch.calls,[]);
+    await watch.tick(threshold);
+    assert.deepEqual(watch.calls,[service.generation]);
+  } finally {
+    watch.watchdog.dispose();
+    client.close();
+    await service.dispose();
+  }
 }
 
 async function nativeTreeRace() {
@@ -226,8 +268,78 @@ async function sharedFailure() {
 }
 
 (async()=>{
-  let count = 0;
-  const test = async (name,fn)=>{await fn();count++;console.log('ok service watchdog: '+name);};
+  let count = 0, failed = 0;
+  const test = async (name,fn)=>{
+    try {await fn();count++;console.log('ok service watchdog: '+name);}
+    catch(error) {failed++;console.error('FAIL service watchdog: '+name,error);}
+  };
+  await test('heartbeat timeout caused by a hang preserves two-minute idle evidence',()=>heartbeatDisconnect(false));
+  await test('responding while the window is offline requires ten minutes',()=>heartbeatDisconnect(true));
+  await test('a slow recovery failure preserves continuity and both retry delays',async()=>{
+    let tries=0;
+    const watch=fixture({recover:async()=>{
+      if (++tries<=2) {watch.elapse(30000);throw Error('synthetic timeout');}
+    }});
+    await watch.tick(0);await watch.advance(120000);
+    await watch.tick(155000);
+    assert.equal(watch.watchdog.status().hungSince,Date.UTC(2026,0,2));
+    await watch.advance(209999);assert.equal(tries,1);
+    await watch.tick(210000);assert.equal(tries,2);
+    await watch.advance(359999);assert.equal(tries,2);
+    await watch.tick(360000);assert.equal(tries,3);
+  });
+  await test('probe duration cannot create an observation gap',async()=>{
+    const watch=fixture({probe:async()=>{
+      watch.elapse(18000);
+      return {state:'hung',generation};
+    }});
+    await watch.tick(0);await watch.tick(23000);
+    assert.equal(watch.watchdog.status().hungSince,Date.UTC(2026,0,2)+18000);
+  });
+  await test('future budget timestamps are expired after clock correction',()=>{
+    const root=testRoot('clock-reset'),time=Date.UTC(2026,0,2), future=time+30*86400000;
+    const history=restartHistory(root,()=>time),store=new SessionStore(path.join(root,'state'));
+    store.write('watchdog','budget',{attempts:[future],retry:{generation,until:future,delay:60000}});
+    assert.equal(history.decision(generation),null);
+    history.reserve(generation);
+    assert.deepEqual(store.read('watchdog','budget').attempts,[time]);
+    store.write('watchdog','budget',{attempts:[future],retry:{generation,at:future,delay:60000}});
+    history.failed(generation);
+    assert.deepEqual(store.read('watchdog','budget'),{attempts:[],retry:{generation,at:time,delay:60000}});
+  });
+  await test('transient budget reads fail closed once per hang without escalating backoff',async()=>{
+    const root=testRoot('history-busy'), history=restartHistory(root),codes=[];
+    const budget=new SessionStore(path.join(root,'state')).file('watchdog','budget');
+    const watch=fixture({history,log:code=>codes.push(code)});
+    const lstat=fs.lstatSync;
+    try {
+      fs.lstatSync=(file,...args)=>{
+        if (file===budget) throw Object.assign(Error(),{code:'EPERM'});
+        return lstat(file,...args);
+      };
+      await watch.tick(0);await watch.advance(130000);
+      assert.deepEqual(watch.calls,[]);
+      assert.deepEqual(codes,['service_watchdog_history_unavailable']);
+    } finally {fs.lstatSync=lstat;}
+    await watch.tick(135000);
+    assert.deepEqual(watch.calls,[generation]);
+  });
+  await test('corrupt budget is repaired under the startup lease and skips the acting poll',async()=>{
+    const root=testRoot('history-corrupt'),history=restartHistory(root),codes=[];
+    const file=new SessionStore(path.join(root,'state')).file('watchdog','budget');
+    fs.writeFileSync(file,'{synthetic corrupt data');
+    const watch=fixture({history,log:code=>codes.push(code)});
+    const release=new SessionStore(root).acquire('service-startup');
+    try {
+      await watch.tick(0);await watch.advance(120000);
+      assert.equal(fs.readFileSync(file,'utf8'),'{synthetic corrupt data');
+    } finally {release();}
+    await watch.tick(125000);
+    assert.deepEqual(watch.calls,[]);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file,'utf8')),{attempts:[]});
+    assert.deepEqual(codes,['service_watchdog_history_repaired']);
+    await watch.tick(130000);assert.deepEqual(watch.calls,[generation]);
+  });
   await test('idle owner at two minutes, once',async()=>{
     const watch=fixture();
     await watch.tick(0);await watch.advance(119999);
@@ -270,9 +382,24 @@ async function sharedFailure() {
     await watch.tick(0);await watch.advance(120000);
     assert.deepEqual(codes,['service_watchdog_helper_failed']);
     assert.equal(watch.watchdog.status().state,null);
+    assert.equal(watch.watchdog.status().inspectionFailed,true);
     assert.deepEqual(watch.calls,[]);
   });
-  await test('disconnect clears idle evidence and a different generation cannot replace it',async()=>{
+  await test('a verified PID does not hide a failed recovery helper during backoff',async()=>{
+    const watch=fixture({recover:async()=>{throw Object.assign(Error(),{code:'watchdog_helper_failed'});}});
+    await watch.tick(0);await watch.advance(120000);
+    assert.equal(watch.watchdog.status().inspectionFailed,true);
+    await watch.tick(125000);
+    assert.equal(watch.watchdog.status().inspectionFailed,true);
+    watch.owner('responding');await watch.tick(130000);
+    assert.equal(watch.watchdog.status().inspectionFailed,undefined);
+  });
+  await test('status is safe after recovery clears the observation and reconnect fails',async()=>{
+    const watch=fixture({restart:async()=>{throw Object.assign(Error(),{code:'watchdog_paused'});}});
+    await watch.tick(0);await watch.advance(120000);
+    assert.deepEqual(watch.watchdog.status(),{state:null,hungSince:null});
+  });
+  await test('idle evidence from a different generation cannot shorten the hang threshold',async()=>{
     const watch=fixture();
     await watch.tick(0);await watch.advance(115000);
     watch.watchdog.observeDisconnected();
@@ -391,8 +518,12 @@ async function sharedFailure() {
     time+=900000;
     const reloaded=restartHistory(root,()=>time);
     const watch=fixture({history:reloaded,log:code=>codes.push(code)});
-    await watch.tick(0);await watch.advance(120000);
+    await watch.tick(0);await watch.advance(119999);
+    assert.equal(watch.watchdog.status().state,'hung');
+    assert.deepEqual(codes,[]);
+    await watch.tick(120000);
     assert.equal(watch.watchdog.status().state,'paused');
+    assert.equal(watch.watchdog.status().resumeAt,epoch+3600000);
     assert.deepEqual(watch.calls,[]);
     assert.deepEqual(codes,['service_watchdog_paused']);
     time=epoch+3600000;
@@ -428,6 +559,23 @@ async function sharedFailure() {
       await service.dispose();
     }
   });
+  await test('shutdown probe grace expires and cannot be extended by retrying pause',async()=>{
+    let time=0;
+    const root=testRoot('exit-deadline'),service=await startService({root,shutdownNow:()=>time});
+    try {
+      await service.ready();
+      for (const settings of [{},{allowProbe:true}]) {
+        service.pause(settings);
+        time+=59999;
+        assert.equal((await probeOwner({root})).state,'responding');
+        service.pause(settings);
+        time++;
+        assert.equal((await probeOwner({root})).state,'hung');
+        service.resume();
+        assert.equal((await probeOwner({root})).state,'responding');
+      }
+    } finally {await service.dispose();}
+  });
   await test('throwing status and eligibility callbacks do not stop the scheduler',async()=>{
     const callbacks=[],codes=[];
     let time=0, probes=0;
@@ -462,4 +610,5 @@ async function sharedFailure() {
   if (process.platform === 'win32')
     await test('Windows helper refusal, vanished child, orphan report and previous-version tree recovery',nativeTreeRace);
   console.log('PASS service watchdog: '+count+' groups.');
+  if (failed) process.exitCode=1;
 })().catch(error=>{console.error(error);process.exitCode=1;});

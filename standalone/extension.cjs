@@ -263,7 +263,7 @@ function activate(context) {
       const client=new (require('./runtime/service-window-client.cjs').ServiceWindowClient)({root:serviceInstallation.root,
         legacyRoot:context.globalStorageUri.fsPath,trusted:true,workspaceFolders:(vscode.workspace.workspaceFolders || []).map(folder=>folder.uri.toString())});
       serviceClient=client;
-      const {createServiceWatchdog,restartHistory}=require('./runtime/service-watchdog.cjs');
+      const {createServiceWatchdog,restartHistory,observeWindow}=require('./runtime/service-watchdog.cjs');
       const root=serviceInstallation.root;
       const history=serviceRestartHistory ||= restartHistory(root);
       const watchdog=serviceWatchdog=createServiceWatchdog({root,history,
@@ -277,13 +277,10 @@ function activate(context) {
         onStatus:()=>publishMcpPanel(true),
         log:code=>require('./runtime/service-diagnostics.cjs').boundedLogger(root)({code}),
       });
-      client.on('activity',(generation,active)=>watchdog.observeActivity(generation,active));
-      client.on('responsive',watchdog.observeConnected);
+      observeWindow(client,watchdog);
       client.on('status',status=>{
-        if(status==='disconnected')watchdog.observeDisconnected();
         if (status==='connected') {
           try{history.confirm(client.peer?.generation);}catch{}
-          watchdog.observeConnected(client.peer?.generation);
         }
       });
       watchdog.start();

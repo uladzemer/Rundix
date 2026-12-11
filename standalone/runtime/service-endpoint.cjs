@@ -123,10 +123,18 @@ async function startService(options = {}) {
     serviceVersion:options.serviceVersion || '0.0.0', protocol:{min:1,max:1}, pid:process.pid,
     processStart:identity.processStart, generation:randomUUID(), secret:randomBytes(32).toString('hex'), entryPath:options.entryPath || ''};
   let stopping = false, probing = false, closed = false, disposal, activeCalls = 0, activeHellos = 0, activity = 0;
+  const shutdownNow = options.shutdownNow || (()=>performance.now());
+  let shutdownDeadline;
+  function stopAccepting(allowProbe) {
+    stopping = true;
+    probing = allowProbe;
+    shutdownDeadline ??= shutdownNow()+60_000;
+  }
   const server = net.createServer(socket => {
     if (stopping && !probing || peers.size >= 64) { socket.destroy(); return; }
     const peer = ipc.accept(socket,{...options.ipc, secret:descriptor.secret, generation:descriptor.generation,
-      status:() => peer.probeOnly || (stopping && !peer.authenticated) ? 'stopping' : descriptor.status,
+      status:() => stopping && shutdownNow() >= shutdownDeadline ? 'shutdown_timeout' :
+        peer.probeOnly || (stopping && !peer.authenticated) ? 'stopping' : descriptor.status,
       hello:options.ipc?.hello ? async (...args) => {
         activeHellos++; activity++;
         try { return await options.ipc.hello(...args); } finally { activeHellos--; }
@@ -156,8 +164,8 @@ async function startService(options = {}) {
   if (!owner) return {status:'already_running', connect:extra => connectService({...options, ...extra})};
   server.on('error', () => { for (const peer of peers) peer.close(); });
   return {status:'owner', generation:descriptor.generation,
-    pause({allowProbe=true}={}) {stopping=true;probing=allowProbe;},
-    resume() {if(!closed && !disposal){stopping=false;probing=false;}},
+    pause({allowProbe=true}={}) {stopAccepting(allowProbe);},
+    resume() {if(!closed && !disposal){stopping=false;probing=false;shutdownDeadline=undefined;}},
     ready:() => guarded(store, async () => {
       if (stopping) throw ipc.failure('service_unavailable');
       descriptor.status = 'ready'; await retryFs(() => publish(where,descriptor));
@@ -170,7 +178,8 @@ async function startService(options = {}) {
     broadcast(method, params) { for (const peer of peers) if (peer.authenticated) { try { peer.send({method,params:{...params,generation:descriptor.generation}}); } catch { peer.close(); } } },
     dispose() {
       if (disposal) return disposal;
-      stopping = true; probing = true;
+      const wasStopping = stopping;
+      stopAccepting(true);
       // A failed guard acquisition leaves disposal retryable. Keep close under the guard:
       // Node unlinks Unix sockets on server.close, so a new listener must not race it.
       // The descriptor goes first so "descriptor present + pipe missing" (probeOwner: dead) never
@@ -189,7 +198,7 @@ async function startService(options = {}) {
           await new Promise(resolve => server.close(resolve)); closed = true;
         }
       }).catch(error => {
-        if (!closed) stopping = false;
+        if (!closed && !wasStopping) {stopping=false;probing=false;shutdownDeadline=undefined;}
         disposal = null; throw error;
       });
       return disposal;
@@ -230,6 +239,7 @@ async function probeOwner(options = {}) {
   try {
     peer = await ipc.dial(where.address,{signal:options.signal,connectTimeoutMs:options.pingTimeoutMs || 2000});
     const ping = await peer.request('service.ping',{},options.pingTimeoutMs || ipc.PING_TIMEOUT_MS);
+    if (ping.generation === descriptor.generation && ping.status === 'shutdown_timeout') throw ipc.failure('shutdown_timeout');
     return {state:ping.generation === descriptor.generation ? 'responding' : 'unverified',generation:descriptor.generation};
   } catch (error) {
     options.signal?.throwIfAborted();

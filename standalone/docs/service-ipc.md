@@ -28,16 +28,23 @@ synthetic tests are excluded from the extension package.
   and `recoverHung` apply the same bounded discovery-read retry policy.
 - `probeOwner(options)` returns absent/responding/hung/dead/unverified/unknown.
   Failed ping precedes PID and OS process-start verification. Idle exit and
-  handover still answer pings but reject new hellos. A closed or refused peer
-  at the connection limit is unverified for recovery.
+  handover answer pings but reject new hellos. The first pause starts a
+  60 s grace period. After that the endpoint reports `shutdown_timeout`
+  and the watchdog applies the usual hang thresholds after checking owner
+  identity. Retrying shutdown preserves the deadline and resuming service
+  clears it. A closed or refused peer at the connection limit is unverified.
 - `recoverHung({...options, generation, verifyEntry, stopVerified})` is called by
   the window watchdog. Probes use the same 5 s ping timeout as the authenticated
   heartbeat. Polling is single-flight on a 5 s cadence. The hang timer resets
-  after any non-hung result, change of generation, or more than 15 s between
-  observations. The panel's timer uses the same observation window.
+  after any non-hung result, change of generation, or more than 15 s from the
+  end of one watchdog cycle to the start of the next probe. Time spent in a
+  probe or recovery attempt does not break continuity or reset retry backoff.
+  The panel's timer uses the same observation window.
   The threshold is two minutes with confirmed idle activity in the same
-  generation and ten minutes with active or unknown activity. Disconnect clears
-  the window's idle evidence. Active includes running, waiting for approval,
+  generation and ten minutes with active or unknown activity. After disconnect,
+  the last evidence remains provisional for that generation. An observed IPC
+  response while disconnected invalidates it until fresh activity arrives.
+  Active includes running, waiting for approval,
   an active turn, a queued task being dispatched, a limit wait with a pending
   continuation, and any task requiring recovery or reconciliation.
   The existing startup lease serializes verification, shutdown, cleanup and
@@ -45,8 +52,13 @@ synthetic tests are excluded from the extension package.
   for 1, 2, 4 and at most 5 minutes. Across all windows, at most one automatic
   restart is authorized per 15 minutes and three per rolling hour. The
   authorization is persisted before stopping the process so a closed window
-  or ambiguous stop consumes the same budget. The panel shows the paused state
-  and offers Reload Window to reconnect. Reload preserves the shared budget.
+  or ambiguous stop consumes the same budget. Once the hang threshold is met,
+  the panel shows a budget pause and the time when automatic restart becomes
+  available. Reload Window can reconnect but preserves the shared budget.
+  Future timestamps and legacy absolute retry deadlines are dropped when
+  reading the budget. New retry records keep the failure time and duration.
+  A transient read skips the current poll. Corrupt budget data is replaced
+  under the startup lease, with recovery deferred to a later poll.
   A verified installed entry may be from an older version. The exact file
   must be `versions/<version>/runtime/service-main.cjs` under the service root
   with no symlinks or junctions in that path, and the live invocation must match

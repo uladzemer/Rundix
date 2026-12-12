@@ -1,5 +1,9 @@
 # Changelog / История изменений
 
+## 0.4.29 — 2026-12-12
+
+- Reconnect can start a replacement once the previous CLI has exited, even when a descendant still holds its output streams open.
+
 ## 0.4.28 — 2026-12-11
 
 - In service mode, a CLI that stopped or was quarantined after an uncertain sign-in is started again on the next authentication instead of failing every new task until the service is restarted. Reads that are safe to repeat are retried, and the limit poller backs off while the connection is down.

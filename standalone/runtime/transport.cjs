@@ -18,7 +18,12 @@ class AppServer extends EventEmitter {
    if(this.generation!==generation)throw Object.assign(Error(locale.t('Клиент закрыт.')),{notSent:true,deliveryUncertain:false});
    this.child=this.spawnProcess(this.executable||findCli(),['app-server','--listen','stdio://',...this.configArgs],{cwd:this.cwd,env:this.env,windowsHide:true,stdio:['pipe','pipe','pipe'],shell:false});
    const child=this.child;let failed=false,reason='';
-   this.exited=new Promise(resolve=>child.once('close',resolve));
+   // Descendants can hold stdio open after the CLI exits. Keep close as
+   // a fallback for spawn failures, which may never emit exit.
+   this.exited=new Promise(resolve=>{
+    child.once('exit',resolve);
+    child.once('close',resolve);
+   });
    const failure=error=>{if(this.child!==child||failed)return;failed=true;this.child=null;this.fail(error);child.kill();};
    let buffer='';this.child.stdout.setEncoding('utf8');
    this.child.stdout.on('data',chunk=>{if(this.child!==child)return;buffer+=chunk;if(buffer.length>32*1024*1024){failure(Error(locale.t('Слишком большой ответ CLI.')));return;}let index;while((index=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,index);buffer=buffer.slice(index+1);if(!line.trim())continue;try{this.receive(JSON.parse(line));}catch{this.emit('protocolError',locale.t('CLI прислал некорректный JSON.'));}}});

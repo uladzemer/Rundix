@@ -14,7 +14,10 @@ async function delayedExitChecks(){
   const restarting=client.start();await new Promise(setImmediate);
   assert.equal(children.length,1,'Stop request alone cannot admit a replacement');
   await assert.rejects(client.waitForExit(5),{code:'CLI_EXIT_PENDING',retryable:true,notSent:true});
-  children[0].emit('close',0);await restarting;assert.equal(children.length,2);
+  children[0].emit('exit',0,null);
+  await Promise.all([client.waitForExit(100),restarting]);assert.equal(children.length,2);
+  children[0].emit('close',0);
+  assert.equal(client.child,children[1],'Late stream closure cannot disconnect the replacement');
   client.dispose();
   const cancelled=assert.rejects(client.start(),{notSent:true,deliveryUncertain:false});
   await new Promise(setImmediate);client.dispose();children[1].emit('close',0);await cancelled;

@@ -1,5 +1,9 @@
 # Changelog / История изменений
 
+## 0.4.30 — 2026-12-12
+
+- A connection extension can now keep its account selection separately for each VS Code window (`windowSelection`, Connection API). With such a connection, a window changes accounts — automatically at a limit or from the account menu — while tasks keep running in other windows, instead of showing "Wait for tasks in all Rundix windows to finish before switching accounts." Tasks in the same window still have to finish first. Local CLI sign-in and connections without this capability behave as before, and choosing another connection still waits for all windows.
+
 ## 0.4.29 — 2026-12-12
 
 - Reconnect can start a replacement once the previous CLI has exited, even when a descendant still holds its output streams open.

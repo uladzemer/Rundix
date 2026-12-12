@@ -13,7 +13,7 @@ The provider supplies:
 - `id`, `label`: stable identifier and display label.
 - `accountLabel` (optional): a generic account label, at most 100 characters. External connections expose no account email or plan to the webview by default.
 - `authenticate(client)`: establish or renew authorization through a scoped CLI facade. The facade exposes only `request` and `respond`, and checks the connection revision and server owner before and after requests.
-- `recoverConnection({assertCanChange})` (optional, `api.connections.recoveryVersion === 1`, Rundix 0.4.16+): reconcile unavailable selection before sending and during idle status refresh, including before a cold connection. Open sessions also get an idle refresh about once a minute. The host holds its credential lease. Call `assertCanChange()` immediately before any selection mutation; active tasks in any window refuse the change. Return `true` after changing selection: the host replaces an existing CLI and awaits fresh limits. A cold connection starts normally. Network failures must preserve selection; this hook must bound its own waits. It is never called from an active turn's credential-refresh request.
+- `recoverConnection({assertCanChange})` (optional, `api.connections.recoveryVersion === 1`, Rundix 0.4.16+): reconcile unavailable selection before sending and during idle status refresh, including before a cold connection. Open sessions also get an idle refresh about once a minute. The host holds its credential lease. Call `assertCanChange()` immediately before any selection mutation; active tasks in any window refuse the change (only this window's tasks for a provider with per-window selection, see below). Return `true` after changing selection: the host replaces an existing CLI and awaits fresh limits. A cold connection starts normally. Network failures must preserve selection; this hook must bound its own waits. It is never called from an active turn's credential-refresh request.
 - `configure()`: show the companion's settings. Return `activate`, `local` or `cancel`. Runs under Rundix's idle credential lease; running tasks prevent connection mutation.
 - `requestMethods` and `handleRequest(client, request)` (optional): explicitly declared CLI requests handled by the companion. Methods are bounded in number/length; the owner must bound network waits and handle failures.
 - `prepareTurn({limits, assertCanChange, reconnect, readLimits})` (optional): inspect fresh limits before a task. Call `assertCanChange()` before any account-selection mutation. `reconnect()` checks idle turns, saves session state, replaces the CLI and reloads account/catalog state. Never repeat a model turn after an ambiguous response.
@@ -32,6 +32,26 @@ Opening the account menu or refreshing status reads fresh presentation with a bo
 
 Since Rundix 0.4.17, menus may provide an optional `sortLabel` (nonempty, at most 64 characters) and item `order` (integer from -1000000 to 1000000). The default menu sort uses these presentation ranks when supplied; name sorting remains available. Providers own the ranking and localized caption. Without these fields the previous quota-based presentation is preserved. These fields do not grant additional action capabilities.
 
+## Per-window account selection (Rundix 0.4.30+)
+
+`api.connections.windowSelectionVersion === 1` advertises that a provider may declare `windowSelection: true` (a boolean, read when the host checks the barrier). Without it nothing changes: an account change is refused while a task runs in any Rundix window.
+
+Each VS Code window runs its own extension host, so it has its own provider instance, its own Rundix host and its own CLI process; external sign-in lives in the memory of that CLI. A provider that declares `windowSelection: true` promises:
+
+- The selected account is kept per provider instance (per window). A change made by another window never alters what this instance uses until this instance changes it itself.
+- `authenticate` and the handled credential-refresh request always answer with this instance's account, also in the middle of a turn. Returning another account to a running turn is the failure this barrier used to prevent; the provider now owns that guarantee.
+- Several windows may use the same account at once. Renewal of one account's credentials must be safe when several instances request it concurrently (serialize it across processes or renew through one authority), and one instance's renewal must not invalidate another instance's running turn.
+- Shared state (quota snapshots, exhausted marks, the account a new window starts with) may stay common. A manual choice may also become the starting account of windows opened later; it must not move windows that are already open.
+
+For such a provider the host relaxes only the cross-window part of the barrier:
+
+- `assertCanChange()` (in `prepareTurn`, `reconnect()` and `recoverConnection`) refuses only while this window has a running or compacting task. Menu actions, the idle status refresh and the retry action additionally wait for a task that is still starting in this window. This replaces the "any window" and "idle" wording of the hook descriptions above for such a provider.
+- `configure()`, `api.connections.configure`, `useLocal` and `importHistory` still require idle tasks in every window: they change state shared by all windows (the selected connection and its revision).
+- The host credential lease is still a short mutex across windows while a hook runs or a turn starts, so hooks must keep their waits bounded. Another window waits briefly and then reports a retryable error with the draft preserved.
+- Replacing the managed CLI executable still waits for all windows.
+
+Local CLI sign-in keeps the full barrier: its sign-in is one file shared by every window. The background MCP service uses its own provider contract and is not affected by this flag.
+
 ## Legacy conversation metadata
 
 `api.connections.importHistory(ownerExtensionId, {sessions, metadata})` accepts a bounded snapshot from a registered owner. It copies session records, drafts, queued tasks and metadata into Rundix's store under an idle lease. Existing keys, duplicate thread IDs and damaged targets are preserved, not overwritten. The result includes imported/unchanged/conflict counts. It does not read the source extension's files or credentials and does not import every VS Code setting or native tab arrangement.
@@ -40,4 +60,4 @@ The companion owns reading its own legacy metadata safely, checking old active l
 
 ## Validation
 
-Synthetic registry/history tests cover registration without switching, unavailable/stale owners, privacy projection, unreadable selection recovery, repeat imports and preserved newer/damaged targets. Ordinary local CLI/browser/startup checks remain required. Companion integration should test two extensions together in an isolated profile with a synthetic transport and synthetic service; do not switch a user's real sign-in for test convenience.
+Synthetic tests cover the per-window flag (registry validation, send preparation, recovery, the idle sign-in lease and its exclusive form). Synthetic registry/history tests cover registration without switching, unavailable/stale owners, privacy projection, unreadable selection recovery, repeat imports and preserved newer/damaged targets. Ordinary local CLI/browser/startup checks remain required. Companion integration should test two extensions together in an isolated profile with a synthetic transport and synthetic service; do not switch a user's real sign-in for test convenience.

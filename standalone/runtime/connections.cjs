@@ -28,6 +28,7 @@ class Connections {
         typeof provider.label !== 'string' || !provider.label.trim() || provider.label.length > 100 ||
         typeof provider.authenticate !== 'function' || typeof provider.configure !== 'function' ||
         (provider.recoverConnection !== undefined && typeof provider.recoverConnection !== 'function') ||
+        (provider.windowSelection !== undefined && typeof provider.windowSelection !== 'boolean') ||
         (provider.accountLabel !== undefined && (typeof provider.accountLabel !== 'string' || provider.accountLabel.length > 100)) ||
         ((provider.readMenu !== undefined || provider.runMenuAction !== undefined) &&
           (typeof provider.readMenu !== 'function' || typeof provider.runMenuAction !== 'function')) ||
@@ -46,6 +47,14 @@ class Connections {
     try {
       const selected = this.selection(), entry = this.providers.get(selected.id);
       return selected.id !== 'local' && entry?.owner === selected.owner && typeof entry.provider.recoverConnection === 'function';
+    } catch { return false; }
+  }
+  // A provider that keeps its account selection per window lets this window
+  // change accounts while tasks run in other windows.
+  windowScoped() {
+    try {
+      const selected = this.selection(), entry = this.providers.get(selected.id);
+      return selected.id !== 'local' && entry?.owner === selected.owner && entry.provider.windowSelection === true;
     } catch { return false; }
   }
   async resolve() {

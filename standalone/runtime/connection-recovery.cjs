@@ -11,6 +11,7 @@ async function recoverConnection(deps, requiredConnection) {
     if (deps.server !== client) throw Object.assign(Error('The connection changed. Retry.'), {retryable:true});
     if ([...deps.sessions.values()].some(session => session.busy || session.compacting))
       throw Object.assign(Error('Finish active tasks before changing the connection.'), {retryable:true});
+    if (connection.provider.windowSelection === true) return;
     try { deps.store.assertNoActiveTurns(); }
     catch (error) { throw Object.assign(error, {retryable:true}); }
   };

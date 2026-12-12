@@ -144,13 +144,15 @@ function createSessionCore(host) {
     state.accountReadRevision++;
     return changed;
   }
-  async function withLocalSignIn(operation) {
+  // exclusive: the operation changes state shared by every window (the selected
+  // connection, imported history), so tasks in other windows must be idle too.
+  async function withLocalSignIn(operation, {exclusive = false} = {}) {
     if (pendingLogin.current) throw Error(browserSignInMessage());
     if (state.authBusy || state.connectionStarting || state.accountStatusRequest || [...sessions.values()].some(session => session.busy || session.compacting || session.sendingTask))
       throw Error(locale.t('Дождитесь завершения задач перед сменой аккаунта.'));
     const release = store.acquire('account-credentials');
     try {
-      store.assertNoActiveTurns();
+      if (exclusive || !connections.windowScoped()) store.assertNoActiveTurns();
       state.authOwner = release; state.authBusy = true; broadcast();
       return await operation(release);
     } finally {

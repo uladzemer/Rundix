@@ -921,7 +921,7 @@ function activate(context) {
       }
       await resetConnection();
       await connections.menu.refresh();
-    });
+    }, {exclusive:true});
   }
   async function chooseConnection() {
     if (pendingLogin.current) throw Error('Browser sign-in is pending. Complete or cancel it before changing connections.');
@@ -2414,6 +2414,7 @@ function activate(context) {
       version: 1,
       menuVersion: 1,
       recoveryVersion: 1,
+      windowSelectionVersion: 1,
       registerProvider(owner, provider) { const subscription = connections.register(owner, provider); broadcast(); return subscription; },
       configure: configureConnection,
       useLocal: () => configureConnection('local'),
@@ -2422,7 +2423,7 @@ function activate(context) {
         return withLocalSignIn(async () => {
           const result=require('./runtime/connection-history.cjs').copyHistory(store,snapshot);
           treeEvents.fire();broadcast();return result;
-        });
+        }, {exclusive:true});
       },
     },
     mcp:{start:startMcp,stop:stopMcp,tasks:()=>mcpHost.tasks,connectPool:connectMcpPool,panelSnapshot:mcpPanelSnapshot,panelAction:handleMcpPanel,openPanel:openMcpEditor,

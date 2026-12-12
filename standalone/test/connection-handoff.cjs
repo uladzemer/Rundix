@@ -124,7 +124,17 @@ async function main(){
   assert.equal(core.connections.supportsRecovery(),true,'Cold recovery depends on persisted selection, not an old CLI');
   await core.refreshAccountStatus();
   assert.equal(transports.length,8);assert.equal(recoveries,2);
-  console.log('PASS handoff: confirmed exit, fresh quotas, transient writer retry, same-thread continuation, preserved draft/FIFO, stop deadline and startup failure recovery.');
+  // Another window's running turn blocks an account change unless the provider keeps selection per window.
+  const otherWindowTurn=core.store.acquire('synthetic-other-window-turn');
+  try{
+   await assert.rejects(core.withLocalSignIn(async()=>{}));assert.equal(core.state.authBusy,false);
+   provider.windowSelection=true;
+   assert.equal(await core.withLocalSignIn(async()=>'changed'),'changed');
+   await assert.rejects(core.withLocalSignIn(async()=>{}, {exclusive:true}));
+   s.busy=true;await assert.rejects(core.withLocalSignIn(async()=>{}));s.busy=false;
+   assert.equal(core.state.authBusy,false);
+  }finally{otherWindowTurn();delete provider.windowSelection;}
+  console.log('PASS handoff: per-window selection barrier, confirmed exit, fresh quotas, transient writer retry, same-thread continuation, preserved draft/FIFO, stop deadline and startup failure recovery.');
  }finally{
   core?.stopAccountServer();for(const client of transports)client.close();
   if(core)await core.library.queue;

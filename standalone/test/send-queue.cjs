@@ -561,6 +561,16 @@ async function rotatedDraftChecks() {
     await f.context.save(f.s);
     assert.equal(f.records.get(f.s.key).draft,f.s.draft,'Consumed draft stays cleared in persistence');
   }
+  // A task in another window refuses an account change unless the provider keeps its selection per window.
+  for(const windowSelection of [false,true]){
+    const f=fixture();f.context.providerClient=()=>({});
+    f.context.store.assertNoActiveTurns=()=>{throw Error('Synthetic task in another window');};
+    f.context.activeConnection.provider={authenticate:async()=>{},windowSelection,prepareTurn:async({assertCanChange})=>assertCanChange()};
+    f.start(async()=>{f.emit('turn/started');f.emit('turn/completed');return {turn:{id:'synthetic-window-turn'}};});
+    if(windowSelection)await f.context.send(f.s,'Synthetic input');
+    else await assert.rejects(f.context.send(f.s,'Synthetic input'),error=>error.notSent && error.retryable);
+    assert.equal(f.calls.filter(call=>call.method==='turn/start').length,windowSelection?1:0);
+  }
 }
 
 async function movedOnChecks() {

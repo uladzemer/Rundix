@@ -74,6 +74,7 @@ async function send(deps, s, text, attached=s.attachments, options={}) {
     const assertCanChange = () => {
       deps.connections.assertCurrent(connection);
       if ([...deps.sessions.values()].some(session => session.busy || session.compacting)) throw Object.assign(Error('Finish active tasks before changing the connection.'),{retryable:true});
+      if (connection.provider.windowSelection === true) return;
       try{deps.store.assertNoActiveTurns();}catch(error){throw Object.assign(error,{retryable:true});}
     };
     const decision = await connection.provider.prepareTurn({

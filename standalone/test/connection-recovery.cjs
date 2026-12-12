@@ -21,6 +21,11 @@ async function main() {
   assert.equal(resets,2,'A persisted selection still needs its CLI handoff after a failed save');
   await recoverConnection(deps);assert.equal(resets,2);
   changed=true;deps.server=null;await recoverConnection(deps);assert.equal(resets,2,'Cold recovery needs no retiring CLI');
-  console.log('PASS connection recovery: idle/global-turn fences, stale selection, task binding, failed handoff retry and cold startup.');
+  // A provider with per-window selection may change while other windows work, never while this one does.
+  provider.windowSelection=true;deps.server={};const resetsBefore=resets;
+  active=true;await recoverConnection(deps);assert.equal(resets,resetsBefore+1);
+  busy=true;await assert.rejects(recoverConnection(deps),{retryable:true});busy=false;active=false;
+  assert.equal(resets,resetsBefore+1);
+  console.log('PASS connection recovery: idle/global-turn fences, per-window selection, stale selection, task binding, failed handoff retry and cold startup.');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

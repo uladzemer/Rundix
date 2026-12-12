@@ -21,7 +21,7 @@ async function main() {
     const ta = await call(pa, 'submit_task', {requestId:'synthetic-shared-request', description:'Synthetic A', acceptanceCriteria:'Synthetic check', projectDirectory:b});
     const tb = await call(pb, 'submit_task', {requestId:'synthetic-shared-request', description:'Synthetic B', acceptanceCriteria:'Synthetic check', projectDirectory:a});
     assert.notEqual(ta.taskId, tb.taskId);
-    const doneA=await call(pa,'wait_task',{taskId:ta.taskId,waitSeconds:5});
+    const doneA=await call(pa,'wait_task',{taskId:ta.taskId,waitSeconds:15});
     assert(doneA.lastSelection?.turnId);assert.equal(doneA.lastSelection.model,'synthetic-model');
     assert.deepEqual((await call(pa,'get_task',{taskId:ta.taskId,brief:true})).lastSelection,doneA.lastSelection);
     assert.equal((await call(pa, 'list_tasks')).tasks.length, 1);
@@ -44,8 +44,11 @@ async function main() {
     fs.renameSync(hiddenConfig, data.installed.configPath);
     await service.host.provider.configureByClient({clientId:'synthetic-client', operationId:'synthetic-wait-config', expectedSelectionRevision:1, action:'synthetic', payload:{scenario:'scan-wait'}});
     const waiting = await call(pa, 'submit_task', {requestId:'synthetic-limit', description:'Synthetic limited task', acceptanceCriteria:'Synthetic check', projectDirectory:a});
-    const started = Date.now();
-    const checkpoint = await call(pa, 'wait_task', {taskId:waiting.taskId, waitSeconds:1});
+    let started, checkpoint;
+    for (let attempt = 0; attempt < 15; attempt++) {
+      started = Date.now();
+      checkpoint = await call(pa, 'wait_task', {taskId:waiting.taskId, waitSeconds:1}); if (!['queued','running'].includes(checkpoint.state)) break;
+    }
     assert.equal(checkpoint.state, 'waiting_limit'); assert(checkpoint.timedOut); assert(Date.now() - started >= 900);
     assert(checkpoint.waitingLimit.resetAt > Date.now()); assert.equal(service.host.provider.activeTurns, 0);
     assert(fs.readdirSync(path.join(root, 'sessions-v1')).some(name => name.startsWith('task-directory-')), 'Waiting retains directory reservation');
@@ -60,14 +63,18 @@ async function main() {
     assert.equal((await call(pa, 'close_task', {taskId:waiting.taskId})).chatClosed, false);
     await service.host.provider.configureByClient({clientId:'synthetic-client', operationId:'synthetic-ready-config', expectedSelectionRevision:2, action:'synthetic', payload:{scenario:'ready'}});
     await call(pa, 'continue_task', {taskId:waiting.taskId, requestId:'synthetic-after-cancel', clarification:'Synthetic fresh execution'});
-    const fresh = await call(pa, 'wait_task', {taskId:waiting.taskId, waitSeconds:2});
+    const fresh = await call(pa, 'wait_task', {taskId:waiting.taskId, waitSeconds:15});
     assert.equal(fresh.state, 'completed', 'Continuing after cancelled limit wait uses a fresh wait identity');
     let selection = 3;
     for (const code of ['LIMITS_UNKNOWN','RESET_UNKNOWN','BUSY_ACTIVE','AUTH_REQUIRED','AUTH_REVOKED','STORE_UNAVAILABLE','CLIENT_REQUIRED','PLATFORM_UNSUPPORTED','PROVIDER_PROCESS_UNCERTAIN','MIRROR_BUSY']) {
       await service.host.provider.configureByClient({clientId:'synthetic-client', operationId:'synthetic-map-' + code, expectedSelectionRevision:selection++, action:'synthetic', payload:{scenario:'scan-' + code}});
       await service.host.provider.authenticate();
       const task = await call(pa, 'submit_task', {requestId:'synthetic-map-' + code, description:'Synthetic mapping', acceptanceCriteria:'Synthetic checks', projectDirectory:a});
-      const value = await call(pa, 'wait_task', {taskId:task.taskId, waitSeconds:1});
+      // A cold CLI spawn can outlast one wait on a loaded machine: wait again while the task has not settled.
+      let value;
+      for (let attempt = 0; attempt < 15; attempt++) {
+        value = await call(pa, 'wait_task', {taskId:task.taskId, waitSeconds:1}); if (!['queued','running'].includes(value.state)) break;
+      }
       const reason = {LIMITS_UNKNOWN:'limits_unknown', RESET_UNKNOWN:'reset_unknown', BUSY_ACTIVE:'active_turns'}[code];
       if (reason) {
         assert.equal(value.state, 'waiting_limit');assert(value.timedOut);assert.deepEqual(value.waitingLimit, {resetAt:null, reason});

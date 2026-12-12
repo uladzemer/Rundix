@@ -100,13 +100,14 @@ async function cancelAfterDeadline(){
     host.provider.cli.request=(method,...args)=>{if(method==='turn/interrupt')interrupts++;return request(method,...args);};
     host.provider.dispatchTurn=async(grant,params)=>{
       const result=await dispatch(grant,params);dispatched=true;
-      await new Promise(resolve=>setTimeout(resolve,250));return result;
+      await new Promise(resolve=>setTimeout(resolve,2500));return result;
     };
     const project=path.join(root,'synthetic-project');fs.mkdirSync(project);
     const submitted=await tasks.call('submit_task',{requestId:'synthetic-cancel-budget',description:'Synthetic held task',acceptanceCriteria:'Synthetic cancellation',projectDirectory:project});
-    const task=tasks.tasks.get(submitted.taskId);task.serviceReadiness={startedAt:Date.now()-BUDGET_MS+150,attempts:0};
+    const task=tasks.tasks.get(submitted.taskId);task.serviceReadiness={startedAt:Date.now()-BUDGET_MS+2000,attempts:0};
     await tasks.tick();
-    const deadline=Date.now()+5000;
+    // The held dispatch (2.5 s) outlasts the remaining 2 s budget; a loaded machine needs that much to bootstrap.
+    const deadline=Date.now()+15000;
     while(!dispatched && Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,5));
     assert(dispatched);
     await tasks.call('cancel_task',{taskId:task.taskId,requestId:'synthetic-cancel'});

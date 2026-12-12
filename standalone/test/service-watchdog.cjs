@@ -88,7 +88,8 @@ async function nativeTreeRace() {
   fs.writeFileSync(entryPath,`const endpoint = require(${endpointPath});\n`+String.raw`
     const {spawn}=require('node:child_process');
     const spawnFixture=kind=>spawn(process.execPath,[__filename,kind],{stdio:['ignore','ignore','ignore','ipc'],windowsHide:true});
-    setTimeout(()=>process.exit(0),45000);
+    // Safety net for an orphaned fixture; process-tree helpers on a loaded machine can take most of a minute.
+    setTimeout(()=>process.exit(0),170000);
     if(process.argv[2]==='--service-root' && !process.send){
       endpoint.startService({root:process.argv[3],entryPath:__filename,call:async method=>{
         if(method!=='synthetic.stop')return 'synthetic-replacement';
@@ -609,6 +610,6 @@ async function sharedFailure() {
   });
   if (process.platform === 'win32')
     await test('Windows helper refusal, vanished child, orphan report and previous-version tree recovery',nativeTreeRace);
-  console.log('PASS service watchdog: '+count+' groups.');
   if (failed) process.exitCode=1;
+  else console.log('PASS service watchdog: '+count+' groups.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

@@ -30,12 +30,19 @@ exports.run=async()=>{
   await assert.rejects(vscode.workspace.getConfiguration('rundix').update('mcpService','service',vscode.ConfigurationTarget.Workspace));
   api=await vscode.extensions.getExtension('local-rundix-tools.rundix').activate();
   assert.equal(api.mcp.panelSnapshot().serviceMode,undefined,'Workspace service setting cannot change the default window owner');
-  registration=api.connections.registerProvider('synthetic.companion',{id:'synthetic-pool',label:'Synthetic pool',authenticate:async()=>{authenticated++;},configure:async()=> 'activate',prepareTurn:async({assertCanChange,reconnect})=>{
+  let windowed=false;
+  registration=api.connections.registerProvider('synthetic.companion',{id:'synthetic-pool',label:'Synthetic pool',get windowSelection(){return windowed;},authenticate:async()=>{authenticated++;},configure:async()=> 'activate',prepareTurn:async({assertCanChange,reconnect})=>{
    assertCanChange();prepared++;
    if(prepareFailure){prepareFailure=false;throw Object.assign(Error('Synthetic quota rotation pending'),{retryable:true});}
    if(quotaWait){quotaWait=false;await reconnect();return {waitUntil:1};}
   },waitForReset:async()=>afterWait()});
   await api.connections.configure('synthetic-pool');
+  // Changes shared by every window still wait for all windows, even with per-window selection.
+  windowed=true;const otherWindowTurn=api.store.acquire('synthetic-other-window-turn');
+  try{
+   await assert.rejects(api.connections.configure('synthetic-pool'),/Rundix/);
+   await assert.rejects(api.connections.importHistory('synthetic.companion',{sessions:[],metadata:[]}),/Rundix/);
+  }finally{otherWindowTurn();windowed=false;}
   await vscode.workspace.getConfiguration('rundix').update('mcpThreadConfig',{mcp_servers:{synthetic_helper:{enabled:false}}},vscode.ConfigurationTarget.Global);
   descriptor=await api.mcp.start();
   await api.mcp.connectPool();assert.equal(api.mcp.panelSnapshot().connected,true);

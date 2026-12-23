@@ -78,6 +78,38 @@ async function rejectedAccount(rejections, recovers) {
     }
   }finally{await host?.dispose({force:true});await data.close();fs.rmSync(root,{recursive:true,force:true});}
 }
+// Tasks restored together: one signs in with another account while a neighbour reads its chat.
+async function overtakenRestore(times, completes) {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rundix-overtaken-synthetic-')),data=fixture(root);let host;
+  try {
+    host=await createHeadlessHost({root,generation:'synthetic-overtaken',...data.hostOptions});
+    const project=path.join(root,'synthetic-project');fs.mkdirSync(project);
+    const {tasks}=host.mcp,first=await tasks.call('submit_task',{requestId:'synthetic-overtaken',description:'Synthetic task',acceptanceCriteria:'Synthetic success',projectDirectory:project});
+    const settled=revision=>tasks.call('wait_task',{taskId:first.taskId,waitSeconds:20,...(revision?{afterRevision:revision}:{})});
+    const before=await settled();assert.equal(before.state,'completed');
+    const session=host.core.sessions.get(tasks.tasks.get(first.taskId).sessionKey) || host.core.createSession({key:tasks.tasks.get(first.taskId).sessionKey});
+    session.loaded=false;
+    const server=host.core.state.server,request=server.request.bind(server);let left=times,resumes=0,turns=0;
+    server.request=async(method,...args)=>{
+      if(method==='turn/start')turns++;
+      const result=await request(method,...args);
+      // The same effect as an account/updated notification of the neighbour's sign-in.
+      if(method==='thread/resume'){resumes++;if(left-->0)host.core.state.limitsEpoch++;}
+      return result;
+    };
+    await tasks.call('continue_task',{taskId:first.taskId,requestId:'synthetic-overtaken-next',clarification:'Synthetic continuation'});
+    if(completes){
+      const done=await settled(before.revision);
+      assert.equal(done.state,'completed','A neighbour changing the account cannot stop a restored task');
+      assert.equal(turns,1);assert.equal(resumes,times+1);
+    }else{
+      const end=Date.now()+20000;while(resumes<6 && Date.now()<end)await new Promise(resolve=>setTimeout(resolve,20));
+      await new Promise(resolve=>setTimeout(resolve,300));
+      const task=await tasks.call('get_task',{taskId:first.taskId});
+      assert.equal(resumes,6,'Repeating is bounded');assert.equal(turns,0);assert.equal(task.state,'queued','The unsent input waits instead of failing');
+    }
+  }finally{await host?.dispose({force:true});await data.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:20,retryDelay:100});}
+}
 async function boundedFailure(code,{recover=false,expire=false,hang=false}={}){
   const {MAX_ATTEMPTS,BUDGET_MS,progress}=require('../runtime/service-readiness.cjs');
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'rundix-budget-synthetic-'));
@@ -175,6 +207,7 @@ async function cancelAfterDeadline(){
     assert(!startupFailure(Object.assign(Error('Synthetic access refusal'),{code}),'authentication').retryable);
   await scenario(1);await scenario(2);await scenario(1,true);
   await Promise.all([rejectedAccount(1,true),rejectedAccount(3,true),rejectedAccount(50,false)]);
+  await Promise.all([overtakenRestore(1,true),overtakenRestore(3,true),overtakenRestore(50,false)]);
   await Promise.all([settlingSignIn(2),settlingSignIn(4),settlingSignIn(4,'Synthetic unauthorized (401)')]);
   await boundedFailure('PROVIDER_UNAVAILABLE');
   await boundedFailure('BUSY_ACTIVE',{recover:true});

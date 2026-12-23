@@ -24,6 +24,7 @@ function report(session, task) {
 }
 // MCP chats may start in these modes; plan mode needs an interactive discussion and is never used.
 const MAX_ACCOUNT_RECOVERIES=5, RECOVERY_PAUSE_MS=60000;
+const MAX_OVERTAKEN=5, OVERTAKEN_DELAY_MS=200;
 const taskModes={manual:'read',workspace:'workspace',auto:'workspace',full:'full'};
 // VS Code uses the panel title both for the tab label and its hover, so the title carries the
 // substance of the task; the label itself is kept narrow by fixed tab sizing (see docs/mcp.md).
@@ -50,14 +51,23 @@ function executor({connections,sessions,store,create,send,resume,recoverAccount,
   // automatic: status is polled. It waits while another chat is busy (returns false)
   // and does not ask an exhausted connection again on every poll.
   async function restoreChat(s,task,{automatic=false,stopped=()=>false}={}) {
-    for(let recovery=0;;recovery++) {
+    const id=s.id;
+    for(let recovery=0,overtaken=0,replace=false;;) {
       try {
-        if(recovery){await recoverAccount(task.connection);adapter.assertConnection(task);}
-        await resume(s,s.id);break;
+        if(replace){recovery++;await recoverAccount(task.connection);replace=false;}
+        adapter.assertConnection(task);
+        await resume(s,id);break;
       } catch(error) {
+        // Another task signed in or changed the account during these reads. The
+        // connection itself is fine: read the chat again, then let the task wait.
+        if(error?.code==='STALE_SESSION_RESUME' && s.id===id && !stopped()) {
+          if(overtaken<MAX_OVERTAKEN){await new Promise(resolve=>setTimeout(resolve,OVERTAKEN_DELAY_MS*++overtaken));if(!stopped())continue;}
+          if(automatic)return false;
+          throw error;
+        }
         if(automatic && recovery && error?.retryable)return false;
         if(error?.accountUnavailable===true && recoverAccount && recovery<MAX_ACCOUNT_RECOVERIES && !stopped() &&
-          !(automatic && Date.now()<recoveryPausedUntil))continue;
+          !(automatic && Date.now()<recoveryPausedUntil)){replace=true;continue;}
         if(automatic && recovery)recoveryPausedUntil=Date.now()+RECOVERY_PAUSE_MS;
         throw error;
       }
@@ -255,9 +265,11 @@ function executor({connections,sessions,store,create,send,resume,recoverAccount,
     },
     async cancel(task) {
       adapter.assertConnection(task);
-      const s=session(task);
+      const s=session(task), requested=task.cancelRequested;
       if(task.needsReconcile && s.id)s.loaded=false;
       if(s.id && !s.loaded)await restoreChat(s,task);
+      // The client may have continued the task meanwhile; that run was not cancelled.
+      if(requested && !task.cancelRequested)return;
       task.needsReconcile=false;
       if(s.busy)retainTurn(s,task);
       await handle(s,{action:'stop'});

@@ -38,7 +38,9 @@ async function resumeThread(deps, s, id, {preserveSelection=s.mcpTask === true &
   const client = deps.server, epoch = deps.limitsEpoch;
   const assertCurrent = () => {
     if (client !== deps.server || epoch !== deps.limitsEpoch || s.id !== originalId)
-      throw Object.assign(new Error('Connection or chat changed while restoring the thread. Retry when connected.'), { code: 'STALE_SESSION_RESUME' });
+      // Only reads were made. If the chat is still the same, its message may wait and go later.
+      throw Object.assign(new Error('Connection or chat changed while restoring the thread. Retry when connected.'),
+        { code: 'STALE_SESSION_RESUME', ...(s.id === originalId ? { retryable: true } : {}) });
   };
   const options = await resumeOptions(deps,s,id);
   assertCurrent();

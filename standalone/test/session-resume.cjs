@@ -26,7 +26,7 @@ async function switchedDuring(blockedMethod, change) {
   if (change === 'account') deps.limitsEpoch++;
   if (change === 'chat') s.id = 'synthetic-other-thread';
   release();
-  await assert.rejects(pending, { code: 'STALE_SESSION_RESUME' });
+  await assert.rejects(pending, error => error.code === 'STALE_SESSION_RESUME' && (error.retryable === true) === (change !== 'chat'));
   assert.equal(s.loaded, false);
   assert.equal(s.model, 'synthetic-selected-model');
   assert.equal(s.draft, 'Synthetic unsent draft');

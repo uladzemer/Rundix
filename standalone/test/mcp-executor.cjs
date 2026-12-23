@@ -54,6 +54,9 @@ async function rejectedStatusChecks(project) {
  assert.equal(result.done,true);assert.equal(result.failed,false);assert.equal(status.recoveries,1);assert.equal(status.task.needsReconcile,false);
  const cancel=setup(1);cancel.task.cancelRequested=true;await cancel.adapter.cancel(cancel.task);
  assert.equal(cancel.recoveries,1,'A requested cancellation does not prevent the recovery it needs');assert.equal(cancel.stops,1);
+ // The task was continued while its cancellation was still restoring the chat.
+ const late=setup(1,async f=>{f.task.cancelRequested=false;});late.task.cancelRequested=true;
+ await late.adapter.cancel(late.task);assert.equal(late.stops,0,'An overtaken cancellation cannot interrupt the next run');
  let busy=true;
  const waiting=setup(2,async()=>{if(busy)throw Object.assign(Error('Synthetic busy chat'),{retryable:true});});
  assert.equal((await waiting.adapter.status(waiting.task)).done,false,'A busy chat postpones the check instead of failing the task');

@@ -1,5 +1,9 @@
 # Changelog / История изменений
 
+## 0.4.38 — 2026-12-23
+
+- Tasks restored together after a service restart no longer stop with "Execution did not start" when one of them changes the account while another reads its chat. The reading is repeated, and if the account keeps changing, the task returns to the queue with its input.
+
 ## 0.4.37 — 2026-12-23
 
 - In a window, checking the status of an MCP task or cancelling it also replaces a rejected account when the chat has to be restored first. While another chat is busy the check waits instead of marking the task as failed.

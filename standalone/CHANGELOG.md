@@ -1,5 +1,9 @@
 # Changelog / История изменений
 
+## 0.4.37 — 2026-12-23
+
+- In a window, checking the status of an MCP task or cancelling it also replaces a rejected account when the chat has to be restored first. While another chat is busy the check waits instead of marking the task as failed.
+
 ## 0.4.36 — 2026-12-23
 
 - A window also replaces a rejected account when it restores the chat of a continued MCP task, and before it applies a mode change waiting for the next message. Previously these two steps failed before the account could be replaced.

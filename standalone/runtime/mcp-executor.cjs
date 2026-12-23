@@ -23,7 +23,7 @@ function report(session, task) {
       ...(session.cursor?['Transcript evidence is incomplete: older session items were not loaded; commands and file changes may be missing.']:[])],source:'transcript_evidence'};
 }
 // MCP chats may start in these modes; plan mode needs an interactive discussion and is never used.
-const MAX_ACCOUNT_RECOVERIES=5;
+const MAX_ACCOUNT_RECOVERIES=5, RECOVERY_PAUSE_MS=60000;
 const taskModes={manual:'read',workspace:'workspace',auto:'workspace',full:'full'};
 // VS Code uses the panel title both for the tab label and its hover, so the title carries the
 // substance of the task; the label itself is kept narrow by fixed tab sizing (see docs/mcp.md).
@@ -44,6 +44,27 @@ function executor({connections,sessions,store,create,send,resume,recoverAccount,
     return s.items.filter(item=>!task.baselineItems?.includes(item.id) && !task.cancelledAsyncItems?.includes(item.id) && asyncQuestions.questions(item).length && !s.asyncQuestionReplies?.[item.id] && !asyncQuestions.hasReply(s.items,item.id))
       .map(item=>({id:'async-question:'+item.id,method:'rundix/asyncQuestion',params:{threadId:s.id,
         questions:item.questions.map((question,index)=>({id:String(index),title:question.title,options:question.options || []}))}}));
+  }
+  let recoveryPausedUntil=0;
+  // Restoring a chat sends nothing, so a rejected account may be replaced first.
+  // automatic: status is polled. It waits while another chat is busy (returns false)
+  // and does not ask an exhausted connection again on every poll.
+  async function restoreChat(s,task,{automatic=false,stopped=()=>false}={}) {
+    for(let recovery=0;;recovery++) {
+      try {
+        if(recovery){await recoverAccount(task.connection);adapter.assertConnection(task);}
+        await resume(s,s.id);break;
+      } catch(error) {
+        if(automatic && recovery && error?.retryable)return false;
+        if(error?.accountUnavailable===true && recoverAccount && recovery<MAX_ACCOUNT_RECOVERIES && !stopped() &&
+          !(automatic && Date.now()<recoveryPausedUntil))continue;
+        if(automatic && recovery)recoveryPausedUntil=Date.now()+RECOVERY_PAUSE_MS;
+        throw error;
+      }
+    }
+    // A service resume drops a never-run thread without a rollout; send() starts a fresh one.
+    if(!s.id)task.chatId=null;
+    return true;
   }
   function session(task) {
     const existing=sessions.get(task.sessionKey);
@@ -119,19 +140,7 @@ function executor({connections,sessions,store,create,send,resume,recoverAccount,
       try {
       const s=session(task);
       if(canonical(s.cwd)!==task.projectDirectory)throw Error('Chat project directory changed.');
-      if(s.id && !s.loaded){
-        // Restoring the chat sends nothing, so a rejected account may be replaced first.
-        for(let recovery=0;;recovery++) {
-          try {
-            if(recovery){await recoverAccount(task.connection);adapter.assertConnection(task);}
-            await resume(s,s.id);break;
-          } catch(error) {
-            if(error?.accountUnavailable!==true || !recoverAccount || recovery>=MAX_ACCOUNT_RECOVERIES || task.cancelRequested)throw error;
-          }
-        }
-        // A service resume drops a never-run thread without a rollout; send() starts a fresh one.
-        if(!s.id)task.chatId=null;
-      }
+      if(s.id && !s.loaded)await restoreChat(s,task,{stopped:()=>task.cancelRequested});
       if(canonical(s.cwd)!==task.projectDirectory)throw Error('Chat project directory changed.');
       task.baselineItems=s.items.map(item=>item.id);
       delete task.turnId;task.turnIds=[];
@@ -187,7 +196,8 @@ function executor({connections,sessions,store,create,send,resume,recoverAccount,
       }
       const s=session(task);
       if(task.needsReconcile && s.id)s.loaded=false;
-      if(s.id && !s.loaded){await resume(s,s.id);if(!s.id)task.chatId=null;}
+      if(s.id && !s.loaded && !await restoreChat(s,task,{automatic:true}))
+        return {done:false,chatId:s.id,progress:'Waiting to restore the chat connection'};
       if(canonical(s.cwd)!==task.projectDirectory)throw Error('Chat project directory changed.');
       task.needsReconcile=false;
       if(s.busy)retainTurn(s,task);
@@ -247,7 +257,7 @@ function executor({connections,sessions,store,create,send,resume,recoverAccount,
       adapter.assertConnection(task);
       const s=session(task);
       if(task.needsReconcile && s.id)s.loaded=false;
-      if(s.id && !s.loaded){await resume(s,s.id);if(!s.id)task.chatId=null;}
+      if(s.id && !s.loaded)await restoreChat(s,task);
       task.needsReconcile=false;
       if(s.busy)retainTurn(s,task);
       await handle(s,{action:'stop'});

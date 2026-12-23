@@ -39,6 +39,30 @@ async function rejectedAccountChecks(project) {
   assert.equal(recoveries,lostTwice?2:failures===1?1:5);assert.equal(sends,failures===1 && !busy?1:0);
  }
 }
+// Status polling and cancelling restore an unloaded chat through the same replacement.
+async function rejectedStatusChecks(project) {
+ const connection={id:'synthetic-pool',owner:'synthetic.owner',revision:'synthetic-revision'};
+ const setup=(failures,recover=async()=>{})=>{
+  const s={key:'synthetic-status-session',id:'synthetic-status-chat',loaded:false,cwd:project,items:[],lastTurnStatus:'completed'};
+  const task={taskId:'synthetic-status-task',sessionKey:s.key,projectDirectory:project,connection,needsReconcile:true},f={s,task,resumes:0,recoveries:0,stops:0};
+  f.adapter=executor({connections:{selection:()=>connection},sessions:new Map([[s.key,s]]),store:{},save:async()=>{},alive:()=>true,pending:new Map(),
+   resume:async()=>{if(f.resumes++<failures)throw Object.assign(Error('Synthetic rejected account'),{accountUnavailable:true});s.loaded=true;},
+   recoverAccount:async()=>{f.recoveries++;await recover(f);},handle:async()=>{f.stops++;}});
+  return f;
+ };
+ const status=setup(1),result=await status.adapter.status(status.task);
+ assert.equal(result.done,true);assert.equal(result.failed,false);assert.equal(status.recoveries,1);assert.equal(status.task.needsReconcile,false);
+ const cancel=setup(1);cancel.task.cancelRequested=true;await cancel.adapter.cancel(cancel.task);
+ assert.equal(cancel.recoveries,1,'A requested cancellation does not prevent the recovery it needs');assert.equal(cancel.stops,1);
+ let busy=true;
+ const waiting=setup(2,async()=>{if(busy)throw Object.assign(Error('Synthetic busy chat'),{retryable:true});});
+ assert.equal((await waiting.adapter.status(waiting.task)).done,false,'A busy chat postpones the check instead of failing the task');
+ assert.equal(waiting.task.needsReconcile,true);busy=false;
+ assert.equal((await waiting.adapter.status(waiting.task)).done,true);
+ const empty=setup(Infinity);
+ await assert.rejects(empty.adapter.status(empty.task),/rejected account/);assert.equal(empty.recoveries,5);
+ await assert.rejects(empty.adapter.status(empty.task),/rejected account/);assert.equal(empty.recoveries,5,'Polling does not press an exhausted connection');
+}
 async function hostSendChecks(project,store) {
  const turns=[],turnLeases=new Map();let complete=true,lostReply=false;
  const noop=async()=>{};
@@ -199,7 +223,7 @@ async function hostSendChecks(project,store) {
   task.model='synthetic-model';await adapter.start(task,'Synthetic model input');
   assert.deepEqual(sendOptions.at(-1).modelSelection,{model:'synthetic-model',effort:'high',fast:false});
   await rotationCheckpointChecks(project);
-  await rejectedAccountChecks(project);await hostSendChecks(project,store);
+  await rejectedAccountChecks(project);await rejectedStatusChecks(project);await hostSendChecks(project,store);
   selected={id:'local',revision:'synthetic-local'};assert.throws(()=>adapter.assertConnection());await assert.rejects(()=>adapter.cancel(task));
   selected={...task.connection,revision:'synthetic-new-revision'};await assert.rejects(()=>adapter.start(task,'Synthetic input'));
   reserve(store,project,'synthetic-task');

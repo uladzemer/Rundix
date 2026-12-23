@@ -13,6 +13,8 @@ async function main(){
  let service;const peers=[];
  const connect=async()=>{const peer=await connectService({root,hello:{clientKind:'adapter',binding:{source:'cwd',launchDirectory:root}}});peers.push(peer);return peer;};
  const call=async(peer,name,args={})=>{const value=await peer.call('task.call',{bindingId:peer.binding.bindingId,spaceId:peer.binding.spaceId,name,arguments:args},30000);if(value.error)throw Object.assign(Error(value.error.message),value.error);return value.result;};
+ // dispose() answers {exiting:false} instead of trying while anything is still settling.
+ const settled=()=>until(()=>!service.host.busy() && !service.poller.busy && !service.endpoint.busy() && !service.endpoint.clients());
  const submit=(peer,id)=>call(peer,'submit_task',{requestId:id,description:'Synthetic recovery task',acceptanceCriteria:'Synthetic checks',projectDirectory:root});
  try{
   service=await runService({root,hostOptions:data.hostOptions});const peer=await connect();
@@ -58,7 +60,7 @@ async function main(){
   const resumed=await submit(peer,'synthetic-explicit-next');await until(()=>service.host.provider.activeTurns===1);
   assert(service.host.provider.cli.authenticated);await call(peer,'cancel_task',{taskId:resumed.taskId,requestId:'synthetic-cancel'});
   await until(()=>service.host.provider.activeTurns===0);
-  for(const p of peers)p.close();await pause(50);
+  for(const p of peers)p.close();await settled();
   const failedCli=service.host.provider.cli,stop=failedCli.stop.bind(failedCli);
   failedCli.stop=async()=>{throw Error('Synthetic CLI stop rejection');};
   await assert.rejects(service.dispose());failedCli.stop=stop;
@@ -67,11 +69,11 @@ async function main(){
   const verified=await submit(afterStopFailure,'synthetic-after-stop-failure');
   await until(()=>service.host.provider.activeTurns===1);assert(service.host.provider.cli.authenticated,'Failed disposal leaves recoverable provider');
   await call(afterStopFailure,'cancel_task',{taskId:verified.taskId,requestId:'synthetic-stop-failure-cancel'});
-  await until(()=>service.host.provider.activeTurns===0);afterStopFailure.close();await pause(50);
+  await until(()=>service.host.provider.activeTurns===0);afterStopFailure.close();await settled();
   const dispose=service.host.dispose;service.host.dispose=async()=>{throw Error('Synthetic disposal failure');};
   await assert.rejects(service.dispose());service.host.dispose=dispose;
-  const restored=await connect();assert((await call(restored,'list_tasks')).tasks.length>=3,'Shutdown failure resumes admissions/poller');restored.close();await pause(50);
-  await until(async()=>{await service.host.mcp.tasks.tick();return !service.host.busy();});
+  const restored=await connect();assert((await call(restored,'list_tasks')).tasks.length>=3,'Shutdown failure resumes admissions/poller');restored.close();
+  await until(async()=>{await service.host.mcp.tasks.tick();return !service.host.busy();});await settled();
   const unlock=new SessionStore(root).acquire('service-startup');
   try {await assert.rejects(service.dispose(),{code:'service_busy'});}finally{unlock();}
   const late=net.createConnection(locations({root}).address);late.on('error',()=>{});await pause(50);
@@ -87,7 +89,7 @@ async function main(){
   console.log('PASS service recovery: pre-send input, reserved cleanup, confirmed CLI terminal/re-auth, provider generation restart, no replay and failed idle shutdown rollback.');
  }finally{
   for(const p of peers)p.close();try{await service?.dispose();}catch{}await service?.endpoint.dispose();await data.close();
-  assert.equal(path.dirname(root),os.tmpdir());assert(path.basename(root).startsWith('rundix-recovery-synthetic-'));fs.rmSync(root,{recursive:true,force:true});
+  assert.equal(path.dirname(root),os.tmpdir());assert(path.basename(root).startsWith('rundix-recovery-synthetic-'));fs.rmSync(root,{recursive:true,force:true,maxRetries:20,retryDelay:100});
  }
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

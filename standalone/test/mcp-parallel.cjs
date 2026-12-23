@@ -60,6 +60,39 @@ async function main(){
       releaseSlow();await parallel.idle();
     }
 
+    // Reads overtaken by other sign-ins are retried a bounded number of times; a busy connection has no such bound.
+    for(const code of ['MODEL_CATALOG_EMPTY','STALE_SESSION_RESUME','SYNTHETIC_BUSY']){
+      const dir=path.join(root,'synthetic-overtaken-'+code);fs.mkdirSync(dir);let starts=0,works=false;const log=[];
+      const repeated=new McpTasks({store:new SessionStore(path.join(root,'records-'+code)),archiveLog:row=>log.push(row),
+        adapter:{...adapter,async start(){starts++;if(works)return;throw Object.assign(Error('Synthetic overtaken read'),{code,retryable:true,notSent:true});}}});open.push(repeated);
+      const id=repeated.call('submit_task',{...base,requestId:'synthetic-'+code,projectDirectory:dir}).taskId;
+      for(let i=0;i<20;i++){repeated.get(id).blockedUntil=0;await repeated.tick();await repeated.idle();}
+      if(code==='SYNTHETIC_BUSY'){assert.equal(starts,20);assert.equal(repeated.get(id).state,'queued');continue;}
+      assert.equal(starts,12,'A permanent failure ends instead of repeating forever');
+      const stopped=repeated.get(id);assert.equal(stopped.state,'error');assert.equal(stopped.needsReconcile,false);
+      assert.match(JSON.stringify(stopped),/Acceptance criteria/,'The unsent input is kept');
+      assert.deepEqual(log.filter(row=>row.code==='task_start_refused').map(row=>row.errorCode),[code]);
+      // Cancelling a queued task and continuing it starts a new count.
+      const step=async()=>{repeated.get(id).blockedUntil=0;await repeated.tick();await repeated.idle();};
+      repeated.call('continue_task',{taskId:id,requestId:'synthetic-next-1',clarification:'Synthetic next'});
+      for(let i=0;i<11;i++)await step();
+      assert.equal(repeated.get(id).state,'queued');repeated.call('cancel_task',{taskId:id,requestId:'synthetic-cancel'});
+      assert.equal(repeated.get(id).state,'cancelled');assert.equal(repeated.overtakenStarts.size,0);
+      repeated.call('continue_task',{taskId:id,requestId:'synthetic-next-2',clarification:'Synthetic next'});await step();
+      assert.equal(repeated.get(id).state,'queued');
+      works=true;await step();assert.equal(repeated.get(id).state,'running');assert.equal(repeated.overtakenStarts.size,0);
+    }
+
+    // Alternating with a busy connection does not hide a chat that stays unreadable.
+    {
+      const dir=path.join(root,'synthetic-alternating');fs.mkdirSync(dir);let starts=0;
+      const mixed=new McpTasks({store:new SessionStore(path.join(root,'records-alternating')),
+        adapter:{...adapter,async start(){throw Object.assign(Error('Synthetic refusal'),{code:++starts%2?'MODEL_CATALOG_EMPTY':'SYNTHETIC_BUSY',retryable:true,notSent:true});}}});open.push(mixed);
+      const id=mixed.call('submit_task',{...base,requestId:'synthetic-alternating',projectDirectory:dir}).taskId;
+      for(let i=0;i<40;i++){mixed.get(id).blockedUntil=0;await mixed.tick();await mixed.idle();}
+      assert.equal(starts,23);assert.equal(mixed.get(id).state,'error');assert.equal(mixed.overtakenStarts.size,0);
+    }
+
     // The shell waiter accepts several IDs and reports the most urgent outcome.
     let output='';const sink={write:text=>{output+=text;}};
     const fake=async(_d,name,args)=>{assert.equal(name,'wait_tasks');assert.deepEqual(args.taskIds,['synthetic-x','synthetic-y']);

@@ -110,6 +110,49 @@ async function overtakenRestore(times, completes) {
     }
   }finally{await host?.dispose({force:true});await data.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:20,retryDelay:100});}
 }
+// An account change clears the model catalog; a neighbour's sign-in can make its next reading stale too.
+async function overtakenCatalog(times, outcome) {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rundix-catalog-synthetic-')),data=fixture(root);let host;
+  try {
+    host=await createHeadlessHost({root,generation:'synthetic-catalog',...data.hostOptions});
+    const project=path.join(root,'synthetic-project');fs.mkdirSync(project);
+    const {tasks}=host.mcp,first=await tasks.call('submit_task',{requestId:'synthetic-catalog',description:'Synthetic task',acceptanceCriteria:'Synthetic success',projectDirectory:project});
+    const settled=revision=>tasks.call('wait_task',{taskId:first.taskId,waitSeconds:20,...(revision?{afterRevision:revision}:{})});
+    const before=await settled();assert.equal(before.state,'completed');
+    const {state}=host.core,server=state.server,request=server.request.bind(server);let left=times,reads=0,turns=0;
+    server.request=async(method,...args)=>{
+      if(method==='turn/start')turns++;
+      const result=await request(method,...args);
+      if(method==='model/list'){
+        reads++;if(left-->0)state.limitsEpoch++;
+        if(outcome==='unavailable')return {...result,data:result.data.map(model=>({...model,model:'synthetic-unrelated-model'}))};
+      }
+      return result;
+    };
+    state.catalog=[];state.catalogUpdatedAt=0;
+    await tasks.call('continue_task',{taskId:first.taskId,requestId:'synthetic-catalog-next',clarification:'Synthetic private continuation'});
+    if(outcome==='queued'){
+      const end=Date.now()+20000;while(reads<4 && Date.now()<end)await new Promise(resolve=>setTimeout(resolve,20));
+      await new Promise(resolve=>setTimeout(resolve,300));
+      assert.equal(reads,4,'Repeating is bounded');assert.equal(turns,0);
+      assert.equal((await tasks.call('get_task',{taskId:first.taskId})).state,'queued','A missing catalog postpones the task');
+      // The connection works, so its smaller readiness budget must not end the task with a false request to reconnect.
+      const row=()=>tasks.tasks.get(first.taskId);
+      for(let i=0;i<20 && row().state==='queued';i++){row().blockedUntil=0;await tasks.tick();await tasks.idle();}
+      assert.equal(row().state,'error');assert.equal(reads,48,'Twelve starts are made');assert.equal(turns,0);
+      assert.doesNotMatch(row().error,/action_required/);
+      const log=fs.readFileSync(path.join(root,'diagnostics','service-0.log'),'utf8');
+      assert.match(log,/"task_start_refused","errorCode":"MODEL_CATALOG_EMPTY"/);return;
+    }
+    const done=await settled(before.revision);
+    if(outcome==='completed'){assert.equal(done.state,'completed','An overtaken catalog reading cannot stop a task');assert.equal(turns,1);return;}
+    assert.equal(done.state,'error');assert.equal(turns,0);
+    const log=fs.readFileSync(path.join(root,'diagnostics','service-0.log'),'utf8');
+    const row=log.trim().split('\n').map(line=>JSON.parse(line)).find(item=>item.code==='task_start_refused');
+    assert.equal(row?.errorCode,'MODEL_UNAVAILABLE','The log names the reason');
+    assert.doesNotMatch(log,/private continuation|synthetic-unrelated-model/);
+  }finally{await host?.dispose({force:true});await data.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:20,retryDelay:100});}
+}
 async function boundedFailure(code,{recover=false,expire=false,hang=false}={}){
   const {MAX_ATTEMPTS,BUDGET_MS,progress}=require('../runtime/service-readiness.cjs');
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'rundix-budget-synthetic-'));
@@ -208,6 +251,7 @@ async function cancelAfterDeadline(){
   await scenario(1);await scenario(2);await scenario(1,true);
   await Promise.all([rejectedAccount(1,true),rejectedAccount(3,true),rejectedAccount(50,false)]);
   await Promise.all([overtakenRestore(1,true),overtakenRestore(3,true),overtakenRestore(50,false)]);
+  await Promise.all([overtakenCatalog(1,'completed'),overtakenCatalog(3,'completed'),overtakenCatalog(50,'queued'),overtakenCatalog(0,'unavailable')]);
   await Promise.all([settlingSignIn(2),settlingSignIn(4),settlingSignIn(4,'Synthetic unauthorized (401)')]);
   await boundedFailure('PROVIDER_UNAVAILABLE');
   await boundedFailure('BUSY_ACTIVE',{recover:true});

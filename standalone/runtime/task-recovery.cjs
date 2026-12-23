@@ -4,6 +4,9 @@ const MAX_READ_FAILURES = 6;
 const SLOW_RETRY_MS = 300000, MIN_CONTINUATION_MS = 60000, MAX_CONTINUATIONS = 2;
 // Repeats on one CLI are bounded above; a pool may exhaust several accounts in a row.
 const MAX_TOTAL_CONTINUATIONS = 20;
+// Another sign-in overtook the reads made before sending. That normally passes in seconds,
+// unlike a busy connection, so repeated starts are counted instead of waiting without end.
+function overtaken(error) { return ['STALE_SESSION_RESUME','MODEL_CATALOG_EMPTY'].includes(error?.code); }
 function usageLimit(error) { return error?.codexErrorInfo === 'usageLimitExceeded'; }
 function authorizationFailure(error) { return error?.codexErrorInfo === 'unauthorized'; }
 function readFailed(task, now = Date.now()) {
@@ -47,5 +50,5 @@ function enterLimitWait(task,now=Date.now()) {
   task.error=null;task.progress='Turn ended by a usage limit or lost sign-in; waiting for provider';
   delete task.serviceReadiness;task.readinessAfterWait=true;
 }
-module.exports = {CONTINUE, MAX_READ_FAILURES, SLOW_RETRY_MS, MIN_CONTINUATION_MS, MAX_CONTINUATIONS, MAX_TOTAL_CONTINUATIONS,
+module.exports = {overtaken, CONTINUE, MAX_READ_FAILURES, SLOW_RETRY_MS, MIN_CONTINUATION_MS, MAX_CONTINUATIONS, MAX_TOTAL_CONTINUATIONS,
   usageLimit, authorizationFailure, countContinuation, refundContinuation, readFailed, canRead, slowRecovery, retryRead, continueAfterLimit, continuationNotBefore, continuationBlocked, manualInput, successfulTurn, enterLimitWait};

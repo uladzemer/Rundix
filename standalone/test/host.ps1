@@ -22,6 +22,12 @@ if($TestFile -eq 'service-mode-host.cjs'){
   New-Item -ItemType Directory -Path $serviceTestUser -Force | Out-Null
   Set-Content -LiteralPath (Join-Path $serviceTestUser 'settings.json') -Value '{"rundix.mcpService":"service","rundix.cliAutoUpdate":false}' -Encoding utf8
 }
+if($TestFile -eq 'reconnect-host.cjs'){
+  # A background CLI update replaces the connection that this test kills.
+  $reconnectTestUser=Join-Path $workbenchProfile 'User'
+  New-Item -ItemType Directory -Path $reconnectTestUser -Force | Out-Null
+  Set-Content -LiteralPath (Join-Path $reconnectTestUser 'settings.json') -Value '{"rundix.cliAutoUpdate":false}' -Encoding utf8
+}
 $workbenchDevelopment=Join-Path $workbenchProfile 'development-extension'
 & node (Join-Path $PSScriptRoot 'prepare-host.cjs') $workbenchDevelopment (Join-Path $PSScriptRoot $TestFile)
 if($LASTEXITCODE -ne 0){throw 'Failed to prepare isolated source extension.'}

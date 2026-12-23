@@ -940,6 +940,13 @@ async function limitChecks() {
     assert.equal(f.prepared.filter(row=>row.usageLimitReached).length,1,'The limit is reported once across retries');
   }
   {
+    // A chat or model list that stays unreadable ends the continuation long before the busy limit.
+    let attempts=0;
+    const f=setup();f.decision=()=>{attempts++;throw Object.assign(Error('Synthetic empty catalog'),{code:'MODEL_CATALOG_EMPTY',retryable:true});};
+    f.fail();await f.advance(1000000);
+    assert.equal(attempts,6);assert.equal(f.starts().length,0);assert.equal(f.s.error,'Synthetic empty catalog');assert.equal(f.s.limitRetry,null);
+  }
+  {
     const f=setup();let waits=1;f.decision=()=>waits-->0?{waitUntil:1}:null;
     f.fail();await f.advance(DELAY_MS);
     assert.equal(f.waited,1);assert.equal(f.starts().length,1,'A chosen reset wait continues afterwards');

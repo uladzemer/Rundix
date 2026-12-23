@@ -10,7 +10,7 @@ function boundedLogger(root) {
     'cli_child_exited','cli_exit_active_turn','cli_exit_idle','cli_restart_started','cli_restart_ready','cli_restart_failed',
     'cli_restart_refused','cli_login_quarantine_entered','cli_login_quarantine_cleared',
     'provider_admission_ready','provider_admission_failed','provider_admission_auth_required','provider_account_refresh_deferred',
-      'service_start_failed','task_directory_busy','task_directory_reserved','task_directory_unavailable','turn_outcome','service_root_cleanup',
+      'service_start_failed','task_directory_busy','task_directory_reserved','task_directory_unavailable','task_start_refused','turn_outcome','service_root_cleanup',
       'service_watchdog_recovered','service_watchdog_failed','service_watchdog_paused',
       'service_watchdog_callback_failed','service_watchdog_helper_failed','service_watchdog_recovery_required',
       'service_watchdog_history_unavailable','service_watchdog_history_repaired']);
@@ -36,7 +36,8 @@ function boundedLogger(root) {
       }
       fs.appendFileSync(file(0), JSON.stringify({at:Date.now(), code,
         ...(code==='turn_outcome'?{outcome:require('./turn-diagnostics.cjs').safeOutcome(input?.outcome)}:{}),
-        ...(code==='service_start_failed'&&/^[A-Za-z0-9_]{1,40}$/.test(input?.errorCode)?{errorCode:input.errorCode}:{}),
+        ...(['service_start_failed','task_start_refused'].includes(code)&&typeof input?.errorCode==='string'&&/^[A-Za-z0-9_]{1,40}$/.test(input?.errorCode)?{errorCode:input.errorCode}:{}),
+        ...(code==='task_start_refused'&&Number.isSafeInteger(input?.rpcCode)?{rpcCode:input.rpcCode}:{}),
         ...(code==='service_root_cleanup'&&Number.isSafeInteger(input?.removed)&&input.removed>0?{removed:input.removed}:{}),
         ...(code==='cli_child_exited' && Number.isSafeInteger(input?.exitCode)?{exitCode:input.exitCode}:{}),
         ...(code==='cli_child_exited' && signalNames.has(input?.signal)?{signal:input.signal}:{}),

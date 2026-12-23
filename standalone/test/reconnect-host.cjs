@@ -5,9 +5,14 @@ exports.run=async()=>{
     const api=await vscode.extensions.getExtension('local-rundix-tools.rundix').activate();
     const session=api.create();await api.connect();
     await api.handle(session,{action:'draft',text:'Reconnect fixture draft'});
-    const before=api.server();before.child.kill();
-    for(let attempt=0;attempt<100&&!session.error;attempt++)await new Promise(resolve=>setTimeout(resolve,50));
-    assert.ok(session.error);assert.equal(session.busy,false);
+    // The opening tab may reconnect by itself and clear the error, so read it at the event, not by polling.
+    const before=api.server();
+    const seen=await new Promise((resolve,reject)=>{
+      const timer=setTimeout(()=>reject(Error('The disconnect was not reported')),5000);
+      before.once('disconnected',()=>{clearTimeout(timer);resolve({error:session.error,busy:session.busy});});
+      before.child.kill();
+    });
+    assert.ok(seen.error);assert.equal(seen.busy,false);
     await api.handle(session,{action:'retry'});
     assert.notEqual(api.server(),before);assert.equal(session.error,null);
     assert.equal(session.draft,'Reconnect fixture draft');

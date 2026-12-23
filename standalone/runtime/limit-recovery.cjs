@@ -3,8 +3,8 @@
 // picks the account during its normal prepareTurn.
 const {identity}=require('./account.cjs');
 const {CONTINUE}=require('./model-capacity.cjs');
-const {usageLimit,authorizationFailure}=require('./task-recovery.cjs');
-const DELAY_MS=5000, BLOCKED_RETRY_MS=5000, MAX_RETRY_MS=60000, MAX_BLOCKED_MS=3600000, MAX_CONTINUATIONS=2, MAX_TOTAL=20, EVIDENCE_MS=1800000;
+const {usageLimit,authorizationFailure,overtaken}=require('./task-recovery.cjs');
+const DELAY_MS=5000, BLOCKED_RETRY_MS=5000, MAX_RETRY_MS=60000, MAX_BLOCKED_MS=3600000, MAX_CONTINUATIONS=2, MAX_TOTAL=20, MAX_OVERTAKEN=6, EVIDENCE_MS=1800000;
 function createLimitRecovery(deps) {
   const records=new Map(), streaks=new WeakMap();
   // The account whose turn ended by limit, reported once to the next preparation.
@@ -140,7 +140,8 @@ function createLimitRecovery(deps) {
         if(error?.retryable && records.get(s)===row && !row.cancelled) {
           // Nothing was sent; another window or task still holds the connection.
           row.blockedSince ??= now();
-          if(now()-row.blockedSince<MAX_BLOCKED_MS) {
+          row.overtaken=overtaken(error) ? (row.overtaken || 0)+1 : 0;
+          if(now()-row.blockedSince<MAX_BLOCKED_MS && row.overtaken<MAX_OVERTAKEN) {
             // Each refusal repeats the full preparation, so back off while a long task runs.
             row.retryMs=Math.min(MAX_RETRY_MS,(row.retryMs || BLOCKED_RETRY_MS/2)*2);
             s.limitRetry={attempt,max:MAX_TOTAL,delaySeconds:row.retryMs/1000,reason};

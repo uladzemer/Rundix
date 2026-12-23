@@ -1,6 +1,6 @@
 // Host state is supplied explicitly; mutable values are read through deps.
 const timing = { accountWaitMs: 20000 };
-const MAX_ACCOUNT_RECOVERIES = 5;
+const MAX_ACCOUNT_RECOVERIES = 5, MAX_CATALOG_READS = 3;
 // A rejected account must not stop the send here: its own recovery comes next
 // and the mode, still pending, is applied after it. Returns whether that happened;
 // the provider may report the rejection only once.
@@ -127,6 +127,8 @@ async function send(deps, s, text, attached=s.attachments, options={}) {
     const date=exhausted.resetAt?new Intl.DateTimeFormat(undefined,{dateStyle:'short',timeStyle:'short'}).format(exhausted.resetAt):null;
     throw Error(date?deps.locale.t('Лимиты аккаунта закончились. Дождитесь сброса: {0}. Запрос сохранён.',date):deps.locale.t('Лимиты аккаунта закончились. Дождитесь сброса лимитов. Запрос сохранён.'));
   }
+  // A changed account clears the catalog, and another sign-in meanwhile discards its new reading.
+  for(let attempt=0;!deps.catalog.length && attempt<MAX_CATALOG_READS;attempt++)await deps.refreshCatalog();
   deps.updateDraftModel(s);
   const draftSelection={model:s.model,effort:s.effort,fast:s.prefs.fast,...options.modelSelection};
   const useMcpDefaults = options.mcpModelDefaults && (!s.id || options.modelSelection?.model);
@@ -135,12 +137,13 @@ async function send(deps, s, text, attached=s.attachments, options={}) {
   if (s.id && !s.loaded) await deps.resume(s, s.id, {preserveSelection:true});
   await ensureDirectory(true);
   const selectedModel=deps.catalog.find(model=>model.model===selection.model);
+  // An empty catalog says nothing about the model: the task may wait and try again.
   if (!selectedModel)
-    throw Error(
+    throw Object.assign(Error(
       deps.locale.t(
         "Выберите модель, доступную текущему аккаунту. Контекст сессии сохранён.",
       ),
-    );
+    ), deps.catalog.length ? {code:'MODEL_UNAVAILABLE'} : {code:'MODEL_CATALOG_EMPTY', retryable:true});
   if(selection.effort && !selectedModel.supportedReasoningEfforts.some(option=>option.reasoningEffort===selection.effort))
     throw Error(deps.locale.t("Эта модель не поддерживает выбранную глубину."));
   // Account and model are valid: only now may a busy folder be moved into a worktree.

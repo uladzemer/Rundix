@@ -1,5 +1,10 @@
 # Changelog / История изменений
 
+## 0.4.39 — 2026-12-23
+
+- A task or message no longer stops when an account change leaves the model list empty for a moment. The list is read again, and if it is still missing, an MCP task returns to the queue. These repeats are bounded: if the chat or model list stays unreadable, the task or automatic continuation stops and keeps its unsent input.
+- The service diagnostics record why a task did not start (`task_start_refused`): only an error code, without message text.
+
 ## 0.4.38 — 2026-12-23
 
 - Tasks restored together after a service restart no longer stop with "Execution did not start" when one of them changes the account while another reads its chat. The reading is repeated, and if the account keeps changing, the task returns to the queue with its input.

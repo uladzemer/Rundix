@@ -6,7 +6,7 @@ const inputRecovery = require('./mcp-input-recovery.cjs');
 const recovery = require('./task-recovery.cjs');
 const active = new Set(['queued', 'running', 'waiting_approval', 'waiting_limit']);
 const states = ['queued','running','waiting_approval','waiting_limit','completed','error','cancelled'];
-const MAX_WAIT_SECONDS = 1500, MAX_PARALLEL = 5;
+const MAX_WAIT_SECONDS = 1500, MAX_PARALLEL = 5, MAX_OVERTAKEN_STARTS = 12;
 const RETENTION_AGE = 14 * 86400000, RETENTION_INTERVAL = 3600000, RETENTION_START_GRACE = 300000;
 // Errors with a code are expected outcomes whose message is safe to return to the MCP client.
 function fail(code, message) { return Object.assign(Error(message), {code}); }
@@ -36,7 +36,7 @@ class McpTasks {
     this.changed = changed;this.now=now;this.log=archiveLog || (()=>{});
     this.serviceRecovery=adapter.limitRecovery===true;this.observations=new Map();this.observedAt=new Map();
     this.paused=false;this.cleanup=new Set();this.handoverActivity=0;
-    this.store = store; this.directoryStore=directoryStore; this.adapter = adapter; this.maxParallel = maxParallel; this.tasks = new Map(); this.waiters = new Set(); this.starting = new Set(); this.launches = new Set(); this.operations = new Map(); this.executing = false; this.closed = false;
+    this.store = store; this.directoryStore=directoryStore; this.adapter = adapter; this.maxParallel = maxParallel; this.tasks = new Map(); this.waiters = new Set(); this.starting = new Set(); this.overtakenStarts = new Map(); this.launches = new Set(); this.operations = new Map(); this.executing = false; this.closed = false;
     if(scope){this.archive=new (require('./service-task-archive.cjs').TaskArchive)(store,{log:archiveLog});this.maxStoredPerSpace=maxStoredPerSpace;this.keepClosed=keepClosed;
       this.taskActivity=new Map();this.archiveChanged=archiveChanged;this.chatSubscribed=chatSubscribed;this.delayArchiveSweep();}
     for (const name of fs.readdirSync(store.directory).filter(n => /^mcp-task-[\w-]+\.json$/.test(n))) {
@@ -81,6 +81,7 @@ class McpTasks {
     try {this.archive.put(task);} catch {throw fail('storage_unavailable','Task archive is unavailable.');}
     this.tasks.delete(task.taskId);
     this.observedAt.delete(task.taskId);
+    this.overtakenStarts.delete(task.taskId);
   }
   delayArchiveSweep() {this.nextArchiveSweep=this.now()+RETENTION_START_GRACE;}
   sweepArchive() {
@@ -428,7 +429,7 @@ class McpTasks {
           task.continuations ||= [];
           if(task.continuations.length>=20)throw fail('limit', 'Too many queued continuations.');
           task.continuations.push(args.clarification);
-        } else {if(this.serviceRecovery){
+        } else {this.overtakenStarts.delete(task.taskId);if(this.serviceRecovery){
           if(task.inputAttempt?.refused)inputRecovery.settle(task,task.inputAttempt.id,true);
           if(task.nextInput && task.queuedRecoveryInput)inputRecovery.remember(task,task.nextInput);
           delete task.queuedInputRecoveryId;
@@ -452,6 +453,7 @@ class McpTasks {
         if (['queued','waiting_limit'].includes(task.state) && !task.recoveryRequired) {
           task.waitingLimit=null;
           task.state='cancelled'; task.progress='Cancelled before execution';
+          this.overtakenStarts.delete(task.taskId);
           this.release(task);
         } else { task.state='running';task.progress='Cancellation requested'; }
       }
@@ -659,6 +661,7 @@ class McpTasks {
     task.state='running'; task.progress='Starting existing Codex executor'; task.recoveryRequired=true; task.awaitingPreparation=false; this.save(task);
     try {
       await this.adapter.start(task,input,()=>this.save(task));
+      this.overtakenStarts.delete(task.taskId);
       if(this.closed && this.serviceRecovery)return;
       if(!this.serviceRecovery)inputRecovery.delivered(task,input);
       delete task.nextInput;
@@ -666,6 +669,11 @@ class McpTasks {
       task.chatId=this.adapter.chatId(task); this.save(task);
     } catch (error) {
       if(this.closed && this.serviceRecovery)return;
+      const overtaken=recovery.overtaken(error) ? (this.overtakenStarts.get(task.taskId) || 0)+1 : 0;
+      const retryable=error?.retryable && overtaken<MAX_OVERTAKEN_STARTS;
+      if(overtaken && retryable && !task.cancelRequested)this.overtakenStarts.set(task.taskId,overtaken);
+      // Another temporary refusal in between must not restart the count, or the two could alternate forever.
+      else if(!error?.retryable || !retryable || error.providerWait || task.cancelRequested)this.overtakenStarts.delete(task.taskId);
       // The service exit handler owns settlement, including any new queued input.
       if(this.serviceRecovery && error?.confirmedCliExit)return;
       const retainInput=()=>{
@@ -684,6 +692,8 @@ class McpTasks {
         task.nextCheckAt=Date.now() + (error.providerWait.retryAfterMs || 0);task.retryNotBefore=task.nextCheckAt;
         task.progress='Waiting for provider availability';task.error=null;this.save(task);return;
       }
+      // The task keeps a general message; the log names the reason by its code only.
+      if(!retryable && !task.cancelRequested)this.log({code:'task_start_refused',errorCode:error?.code || error?.name,rpcCode:error?.rpcCode});
       if(error?.reason==='action_required' && error?.notSent && !error.retryable && !task.cancelRequested){
         retainInput(); task.state='error';task.recoveryRequired=false;task.needsReconcile=false;
         task.error='action_required: Open companion connection settings and reconnect.';task.progress='Provider action required';
@@ -695,13 +705,13 @@ class McpTasks {
         this.release(task);this.save(task);return;
       }
       // Nothing was sent (another turn holds the connection or credentials): wait and start again.
-      if(error?.retryable && !task.cancelRequested){
+      if(retryable && !task.cancelRequested){
         inputRecovery.requeue(task,error.refusedInputAttemptId);
         if(this.serviceRecovery)task.queuedRecoveryInput=true;
         task.state='queued';task.recoveryRequired=false;task.progress=error.serviceReadiness ? error.progress : 'Waiting to start: the connection is busy with another turn';
         task.blockedUntil=Date.now()+5000;directories.release(this.directoryStore,task.projectDirectory,task.taskId);this.save(task);return;
       }
-      if(error?.notSent){
+      if(error?.notSent || error?.retryable){
         retainInput();
         task.state='error';task.recoveryRequired=false;task.needsReconcile=false;
         task.progress='Execution refused before sending';task.error='Execution did not start. Check the connection and chat before continuing.';

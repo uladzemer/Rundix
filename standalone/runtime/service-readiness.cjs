@@ -1,4 +1,5 @@
 const {AsyncLocalStorage}=require('node:async_hooks');
+const {overtaken}=require('./task-recovery.cjs');
 const scope=new AsyncLocalStorage();
 const MAX_ATTEMPTS=3, BUDGET_MS=120000;
 const progress='Waiting for the Codex connection to become ready';
@@ -45,6 +46,8 @@ async function attempt(task,checkpoint,operation){
     // Quota/active-turn waits may last hours. Start a new bootstrap budget only
     // when availability wakes the task, not when it enters that separate wait.
     if(error.providerWait){delete task.serviceReadiness;task.readinessAfterWait=true;}
+    // The connection itself works here. The scheduler bounds these repeats and names their own reason.
+    if(overtaken(error))delete task.serviceReadiness;
     if(error.serviceReadiness){
       if(budget.attempts>=MAX_ATTEMPTS || Date.now()-budget.startedAt>=BUDGET_MS)throw exhausted();
       error.progress=progress;

@@ -275,7 +275,7 @@ class ServiceProvider extends EventEmitter {
   async #call(method, params, {fence = this.#cli?.fence || this.authority, idle = null, transaction = null, timeoutMs, selection = false} = {}) {
     this.#handoverActivity++;
     const budget = Math.min(timeoutMs ?? DEADLINES[method], DEADLINES[method]);
-    const callCli=this.#cli,callPeer=this.#peer,needsCli=method==='authenticate' || method==='prepareTurn';
+    const callCli=this.#cli,callPeer=this.#peer,callAccount=this.#account,needsCli=method==='authenticate' || method==='prepareTurn';
     const parent = {active:true, deadline:Date.now() + budget, method, fence:structuredClone(fence), idle, transaction,
       selectionRevision:this.#selectionRevision, proposed:null, callbackBusy:false};
     try {
@@ -326,7 +326,9 @@ class ServiceProvider extends EventEmitter {
       } else if (method === 'authenticate') throw actionRequired('PROVIDER_PROTOCOL_INVALID');
       return result;
     } catch (error) {
-      if(this.#cli===callCli && this.#peer===callPeer)this.#cli?.invalidateProvider();
+      // A refresh that outlived its own sign-in says nothing about the next one.
+      const retired=method==='handleRequest' && callAccount && this.#account!==callAccount;
+      if(!retired && this.#cli===callCli && this.#peer===callPeer)this.#cli?.invalidateProvider();
       if(needsCli && this.#cli===callCli && !this.#lost && callCli.needsRestart)throw actionRequired('PROVIDER_UNAVAILABLE');
       if (method === 'handleRequest' && UNAVAILABLE_CODES.includes(error?.code)) throw actionRequired(error.code);
       if (['STALE_FENCE', 'INVALID_REVISION_STEP', 'METHOD_NOT_SUPPORTED'].includes(error?.code)) throw error;
@@ -404,6 +406,9 @@ class ServiceProvider extends EventEmitter {
       }
       const idle = this.#acquireIdle();
       let transaction;
+      // This service no longer accepts the earlier sign-in. Withdraw its grant,
+      // or the companion may answer from that proof without signing in again.
+      this.#revoke(this.#account); this.#account = null;
       try { transaction = cli.beginProviderTransaction({...idle, timeoutMs:70000}); }
       catch (error) { this.#revoke(idle); this.#idle = null; throw error; }
       // The transport may already have replaced the CLI before authentication.

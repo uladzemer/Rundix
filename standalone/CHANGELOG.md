@@ -1,5 +1,9 @@
 # Changelog / История изменений
 
+## 0.4.32 — 2026-12-23
+
+- Service mode: a failed connection check no longer leaves tasks stuck with "Open companion connection settings and reconnect" until the service restarts. Rundix now withdraws the sign-in it stopped trusting, so the connection extension signs in again and waiting tasks continue.
+
 ## 0.4.31 — 2026-12-23
 
 - A task whose account lost its sign-in no longer stays stopped: with a connection extension that supports it, Rundix lets the extension restore the sign-in or choose another account and continues the same chat. If the sign-in fails before sending, another account is tried right away.

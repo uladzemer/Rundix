@@ -3,7 +3,7 @@
 const {ProviderPeer, rpcError} = require('./service-provider-rpc.cjs');
 const {CAPABILITIES} = require('./service-provider-contract.cjs');
 let scenario = 'ready', accountGrant = null, idleGrant = null;
-let releasePrepare;
+let releasePrepare, releaseRefresh;
 let statusChecks = 0;
 const counts = {authenticate:0, prepareTurn:0, handleRequest:0, turnStarted:0, turnTerminal:0};
 const peer = new ProviderPeer({readable:process.stdin, writable:process.stdout, call:async (method, params, context) => {
@@ -22,6 +22,7 @@ const peer = new ProviderPeer({readable:process.stdin, writable:process.stdout, 
       const {result} = await peer.request('cli/reconnect', {parentRequestId:context.id, owner:{leaseId:fence.binding.leaseId}, binding:fence.binding, idleGrantId:idleGrant?.leaseId}, fence, 5000);
       effectiveBinding = result.effectiveBinding; fence = {...fence, binding:effectiveBinding};
     }
+    if (scenario === 'keeps-sign-in' && accountGrant) return {kind:'authenticated', accountRevision:accountGrant.binding.accountRevision};
     if (scenario !== 'no-login') {
       login = await peer.request('cli/request', {parentRequestId:scenario === 'stale-parent' ? 'retired-parent' : context.id,
         owner:{leaseId:scenario === 'stale-owner' ? 'foreign-owner' : fence.binding.leaseId}, binding:fence.binding, idleGrantId:idleGrant?.leaseId,
@@ -72,6 +73,7 @@ const peer = new ProviderPeer({readable:process.stdin, writable:process.stdout, 
     releasePrepare?.(); releasePrepare = null;
     if (scenario.startsWith('refresh-refuse-')) return {kind:'cliResponse', requestId:params.request.id,
       response:{code:scenario.slice(15), messageKey:'SYNTHETIC_PRIVATE_DIAGNOSTIC'}};
+    if (scenario === 'refresh-late') { await new Promise(resolve => {releaseRefresh = resolve;}); throw rpcError('STALE_FENCE'); }
     if (scenario === 'refresh-unavailable') return {kind:'unavailable', code:'PROVIDER_PROCESS_UNCERTAIN', retryable:false, retryAfterMs:0, messageKey:'SYNTHETIC_PRIVATE_DIAGNOSTIC'};
     if (scenario === 'refresh-rpc-refusal') throw rpcError('STALE_FENCE');
     if (scenario === 'refresh-wrong-id') return {kind:'cliResponse', requestId:'foreign-request', response:{code:'AUTH_REQUIRED',messageKey:'synthetic.auth'}};
@@ -90,7 +92,11 @@ const peer = new ProviderPeer({readable:process.stdin, writable:process.stdout, 
 }});
 peer.on('event', (method, params) => {
   if (method === 'lease/grant' && params.grant.kind === 'idle') idleGrant = params.grant;
-  if (method === 'lease/grant' && params.grant.kind === 'account') accountGrant = params.grant;
+  if (method === 'lease/grant' && params.grant.kind === 'account') {
+    accountGrant = params.grant;
+    if (!params.grant.provisional) {releaseRefresh?.(); releaseRefresh = null;}
+  }
+  if (method === 'lease/revoke' && accountGrant?.leaseId === params.leaseId) accountGrant = null;
   if (method === 'turnStarted') counts.turnStarted++;
   if (method === 'turnTerminal') counts.turnTerminal++;
 });

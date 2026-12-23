@@ -92,6 +92,21 @@ async function main() {
     const late=new ServiceProvider({serviceGeneration:'synthetic-late',configPath:lateConfig.configPath,verifyPrivate:()=>{},spawnProcess(){lateSpawn++;throw Error('Disposed provider must not launch');}});
     const pendingStart=late.start();await late.dispose();await assert.rejects(pendingStart,{reason:'action_required'});assert.equal(lateSpawn,0);
     await assert.rejects(new ServiceProvider({serviceGeneration:'synthetic-service', configPath:path.join(root, 'missing.json')}).start(), {code:'PROVIDER_NOT_CONFIGURED', reason:'action_required'});
+    const kept = await create('kept-sign-in');
+    await kept.provider.authenticate(); await kept.configure('keeps-sign-in');
+    // A failed admission ends the sign-in here while the companion still holds its proof.
+    kept.cli.invalidateProvider(); assert(kept.cli.needsAuthentication);
+    assert.equal((await kept.provider.authenticate()).kind, 'authenticated', 'A retained companion proof must not block a new sign-in');
+    assert(kept.cli.authenticated); const keptTurn = await kept.provider.prepareTurn(task('kept'));
+    assert.equal(keptTurn.kind, 'ready'); kept.provider.releaseReserved(keptTurn.grant);
+    await kept.provider.dispose();
+    const lateRefresh = await create('late-refresh');
+    await lateRefresh.provider.authenticate(); await lateRefresh.configure('refresh-late');
+    await lateRefresh.cli.request('thread/read', {threadId:'synthetic-refresh'});
+    while (!(await lateRefresh.provider.status()).counts.handleRequest) await pause(10);
+    lateRefresh.cli.invalidateProvider(); await lateRefresh.provider.authenticate(); await pause(150);
+    assert(lateRefresh.cli.authenticated, 'A refresh from the previous sign-in cannot end the new one');
+    await lateRefresh.provider.dispose();
     const {provider, cli, configure} = await create('normal');
     await assert.rejects(cli.request('turn/start'), {code:'connection_unavailable'});
     await provider.authenticate(); assert(cli.authenticated); assert.equal(provider.accountGrant.binding.accountRevision, 1);

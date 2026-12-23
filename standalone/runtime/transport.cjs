@@ -24,6 +24,13 @@ class AppServer extends EventEmitter {
     child.once('exit',resolve);
     child.once('close',resolve);
    });
+   // A command started by the CLI can inherit its pipes and outlive it, so close
+   // would never follow exit. Let final messages drain, then close them.
+   child.once('exit',()=>{
+    const drain=setTimeout(()=>{for(const stream of [child.stdin,child.stdout,child.stderr])stream?.destroy?.();},1000);
+    drain.unref?.();
+    child.once('close',()=>clearTimeout(drain));
+   });
    const failure=error=>{if(this.child!==child||failed)return;failed=true;this.child=null;this.fail(error);child.kill();};
    let buffer='';this.child.stdout.setEncoding('utf8');
    this.child.stdout.on('data',chunk=>{if(this.child!==child)return;buffer+=chunk;if(buffer.length>32*1024*1024){failure(Error(locale.t('Слишком большой ответ CLI.')));return;}let index;while((index=buffer.indexOf('\n'))>=0){const line=buffer.slice(0,index);buffer=buffer.slice(index+1);if(!line.trim())continue;try{this.receive(JSON.parse(line));}catch{this.emit('protocolError',locale.t('CLI прислал некорректный JSON.'));}}});
@@ -34,7 +41,10 @@ class AppServer extends EventEmitter {
     else if(/database is locked|database.*(?:malformed|corrupt)|sqlite.*(?:locked|corrupt)/i.test(text))reason=locale.t('Хранилище Codex заблокировано или повреждено.');
     else if(/permission denied|access is denied|os error 5\b/i.test(text))reason=locale.t('CLI не получил доступ к файлам.');
    });
-   this.child.stdin.on('error',()=>failure(Error(locale.t('Соединение с Codex CLI прервано. Нажмите «Переподключиться».'))));
+   // An unhandled stream error would end the whole host process. Losing stderr
+   // only loses diagnostics; losing stdin or stdout loses the connection.
+   this.child.stderr.on('error',()=>{});
+   for(const stream of [this.child.stdin,this.child.stdout])stream.on('error',()=>failure(Error(locale.t('Соединение с Codex CLI прервано. Нажмите «Переподключиться».'))));
    this.child.on('error',error=>failure(Error(error.code==='ENOENT'?locale.t('Codex CLI не найден по указанному пути.'):locale.t('Не удалось запустить Codex CLI. Проверьте путь и права доступа.'))));
    this.child.on('close',(code,signal)=>failure(Error(locale.t('Codex CLI завершился ({0}). Нажмите «Переподключиться».',code??signal??'signal')+(reason?' '+reason:''))));
    const result=await this.request('initialize',{clientInfo:{name:'rundix_local',title:'Rundix',version:require('../package.json').version},capabilities:{experimentalApi:true}});
@@ -68,7 +78,7 @@ class AppServer extends EventEmitter {
    if(late){this.lateResults.delete(message.id);if(!message.error && Date.now()<late.until)late.callback(message.result);}
    return;
   }
-  this.pending.delete(message.id);clearTimeout(entry.timer);if(message.error)entry.reject(Object.assign(Error(message.error.message),{deliveryUncertain:false}));else entry.resolve(message.result);
+  this.pending.delete(message.id);clearTimeout(entry.timer);if(message.error)entry.reject(Object.assign(Error(message.error.message),{deliveryUncertain:false,rpcCode:message.error.code}));else entry.resolve(message.result);
  }
  respond(id,result,error){if(!this.serverRequests.has(String(id)))return false;this.write(error?{id,error}:{id,result});this.serverRequests.delete(String(id));return true;}
  fail(error){for(const entry of this.pending.values()){clearTimeout(entry.timer);entry.reject(Object.assign(Error(error.message),{deliveryUncertain:true}));}this.pending.clear();this.lateResults?.clear();this.serverRequests.clear();this.starting=null;this.emit('disconnected',error.message);}

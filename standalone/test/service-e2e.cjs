@@ -143,8 +143,9 @@ require(${JSON.stringify(copy.entryPath)}).runService({root,hostOptions:data.hos
       if (current.state === 'alive' && current.processStart === owner.processStart) {process.kill(owner.pid);await eventually(async () => (await processIdentityAsync(owner.pid)).state === 'dead');}
     }
     assert.equal(path.dirname(root),os.tmpdir());assert(path.basename(root).startsWith('rundix-e2e-synthetic-'));
-    try {fs.rmSync(root,{recursive:true,force:true,maxRetries:10,retryDelay:50});}
-    catch (error) {if(!failure)throw error;console.error('Synthetic cleanup failed:',error.code);}
+    // Windows can hold the directory briefly after its last process is gone; rmSync does not retry EPERM there.
+    try {await eventually(() => {try {fs.rmSync(root,{recursive:true,force:true});return true;} catch (error) {if (!['EPERM','EBUSY','ENOTEMPTY'].includes(error.code)) throw error;return false;}});}
+    catch (error) {if(!failure)throw error;console.error('Synthetic cleanup failed:',error.code || error.message);}
   }
 }
 main().catch(error => {console.error(error);process.exitCode=1;});

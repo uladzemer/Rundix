@@ -26,6 +26,21 @@ async function delayedExitChecks(){
   client.dispose();children[2].emit('close',0);await client.waitForExit(5);
  }finally{client.dispose();for(const child of children)child.emit('close',0);}
 }
+async function brokenStreamChecks(){
+ const pids=[];let child;
+ // A descendant that inherits stdio and outlives the CLI, like a dev server.
+ const client=new AppServer({executable:process.execPath,spawnProcess:(_exe,_args,options)=>child=spawn(process.execPath,['-e',
+  "const held=require('node:child_process').spawn(process.execPath,['-e','setTimeout(()=>{},20000)'],{stdio:'inherit',detached:true,windowsHide:true});held.unref();"+
+  "require('node:readline').createInterface({input:process.stdin}).on('line',line=>{const m=JSON.parse(line);if(m.id!==undefined)console.log(JSON.stringify({id:m.id,result:{pid:held.pid}}));});"],options)});
+ const lost=()=>new Promise((resolve,reject)=>{const timer=setTimeout(()=>reject(Error('Connection loss stayed unnoticed')),5000);client.once('disconnected',()=>{clearTimeout(timer);resolve();});});
+ try{
+  pids.push((await client.start()).pid);
+  let gone=lost();child.kill();await gone;
+  pids.push((await client.start()).pid);
+  const answered=client.request('test/ping');child.stderr.emit('error',Error('Synthetic stderr failure'));await answered;
+  gone=lost();child.stdout.emit('error',Object.assign(Error('Synthetic read failure'),{code:'ECONNRESET'}));await gone;
+ }finally{client.dispose();for(const pid of pids)try{process.kill(pid);}catch{}}
+}
 async function hostCwdChecks(){
  const fs=require('node:fs'),os=require('node:os');
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rundix-server-cwd-synthetic-'));
@@ -75,6 +90,7 @@ async function hostCwdChecks(){
 }
 (async()=>{
  await delayedExitChecks();
+ await brokenStreamChecks();
  await hostCwdChecks();
  // The synthetic server must not resolve a user's CLI before calling the injected spawn.
  const s=new AppServer({executable:process.execPath,spawnProcess:()=>spawn(process.execPath,[path.join(__dirname,'fake-server.cjs')],{windowsHide:true,stdio:['pipe','pipe','pipe']})});

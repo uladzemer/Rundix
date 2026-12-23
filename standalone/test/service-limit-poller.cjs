@@ -55,6 +55,19 @@ async function main() {
   } finally {poller.dispose();}
 }
 
+async function neverWaitsLongerThanTheRecheck(){
+  for(const failure of [null,Object.assign(Error('Synthetic restart'),{code:'PROVIDER_UNAVAILABLE'})]){
+    let now=100000;const probes=[],provider=new EventEmitter();
+    provider.prepareTurn=async()=>{probes.push(now);if(failure)throw failure;return {kind:'unavailable',code:'LIMITS_UNKNOWN',retryAfterMs:0};};
+    const task={taskId:'synthetic-long',space:'synthetic-space',waitId:'synthetic-wait',state:'waiting_limit',waitingLimit:{resetAt:null,reason:'limits_unknown'},nextCheckAt:0};
+    const poller=createLimitPoller({host:{provider,core:{connect:async()=>{}},mcp:{tasks:{tasks:new Map([[task.taskId,task]]),store:{write(){}},save(){},schedule(){},release(){}}}},now:()=>now});
+    // An hour of ordinary 15-second ticks, driven here instead of by the timer.
+    try{for(let step=0;step<240;step++){await poller.tick();now+=15000;}}finally{poller.dispose();}
+    const gaps=probes.slice(1).map((at,index)=>at-probes[index]);
+    assert(gaps.length>=25 && Math.max(...gaps)<=120000,'Every wait is rechecked at least every two minutes');
+  }
+  console.log('PASS neverWaitsLongerThanTheRecheck: unknown limits and connection failures cannot postpone checks beyond two minutes.');
+}
 async function preserveQuotaBackoffWhileCliCloseIsUnconfirmed(){
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'rundix-poller-close-synthetic-'));
   const data=fixture(root),pollMs=15000;
@@ -112,4 +125,4 @@ async function preserveQuotaBackoffWhileCliCloseIsUnconfirmed(){
     fs.rmSync(root,{recursive:true,force:true});
   }
 }
-main().then(preserveQuotaBackoffWhileCliCloseIsUnconfirmed).catch(error => {console.error(error); process.exitCode = 1;});
+main().then(neverWaitsLongerThanTheRecheck).then(preserveQuotaBackoffWhileCliCloseIsUnconfirmed).catch(error => {console.error(error); process.exitCode = 1;});

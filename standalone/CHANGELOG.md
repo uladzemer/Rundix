@@ -1,5 +1,13 @@
 # Changelog / История изменений
 
+## 0.4.34 — 2026-12-23
+
+- The first request after a sign-in or a service restart no longer fails while Codex is still settling. Codex can answer an account or limit check with a temporary error that only asks to repeat it; Rundix now repeats it instead of closing the connection, and a queued task retries its start.
+- In service mode, waiting tasks check the connection about every two minutes whatever they are waiting for, unless the connection extension asks for a longer pause. Previously the pause grew to 15 minutes when limits were unknown or the connection was down, so an account that became available went unnoticed.
+- Chats in the window also notice that Codex stopped when a command it started, such as a dev server, keeps running. A broken output stream now ends the connection instead of the whole process.
+- Service mode: a sign-in renewal overtaken by a new check is now answered, so it no longer keeps the service busy.
+- The bounded service diagnostics record repeated reads and declined renewals, without message text.
+
 ## 0.4.33 — 2026-12-23
 
 - Service mode: a command started by Codex that keeps running after it, such as a dev server, no longer blocks the next Codex start or the service update. Previously tasks then stopped with "Open companion connection settings and reconnect" until the service was restarted.

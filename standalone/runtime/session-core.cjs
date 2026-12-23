@@ -5,6 +5,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const { AppServer } = require('./transport.cjs');
+const { requestRead } = require('./read-retry.cjs');
 const { PendingLogin } = require('./pending-login.cjs');
 const { SessionStore } = require('./store.cjs');
 const { SessionLibrary } = require('./library.cjs');
@@ -127,7 +128,15 @@ function createSessionCore(host) {
   async function refreshAccount() {
     const client = state.server, requestEpoch = ++state.accountRequestEpoch;
     const previous = identity(state.account);
-    const result = await client.request("account/read", { refreshToken: false });
+    let result;
+    try {
+      result = await requestRead((...args) => client.request(...args), "account/read", { refreshToken: false },
+        {current:() => client === state.server && requestEpoch === state.accountRequestEpoch});
+    } catch (error) {
+      // A newer read of the same connection owns the answer now.
+      if (client === state.server && requestEpoch !== state.accountRequestEpoch) return false;
+      throw error;
+    }
     if (client !== state.server || requestEpoch !== state.accountRequestEpoch) return false;
     state.account = result.account
       ? {
@@ -215,7 +224,8 @@ function createSessionCore(host) {
     broadcast();
     state.limitsRequest = (async () => {
       try {
-        const result = await client.request("account/rateLimits/read");
+        const result = await requestRead((...args) => client.request(...args), "account/rateLimits/read", {},
+          {current:() => epoch === state.limitsEpoch && client === state.server});
         if (epoch === state.limitsEpoch && client === state.server)
           state.limits = {
             buckets: require("../ui/limits.js").normalize(result),

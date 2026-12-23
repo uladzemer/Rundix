@@ -168,6 +168,8 @@ async function createHeadlessHost({root, generation, providerOptions = {}, resol
         }
         catch(error) {
           logger({code:error?.reason==='connection_changed'?'cli_read_binding_changed':'cli_read_failed',method,providerCode:error?.code});
+          // A temporary account read failure that outlasts its own retries sent nothing either.
+          if (!disposed && isReadinessActive() && method==='account/read' && error?.temporary)throw startupFailure(error,'cli');
           // A read can lose its CLI after successful authentication. Only task
           // bootstrap may requeue here, while no turn input has been sent.
           if (!disposed && isReadinessActive() && error?.code==='connection_unavailable' && (!current() || !cli.ready) &&

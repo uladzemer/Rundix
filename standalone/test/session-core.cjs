@@ -17,13 +17,17 @@ async function main() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rundix-core-synthetic-'));
   const values = new Map(), visible = new Set(), events = [];
   const noop = () => {};
-  let core;
+  let core, accountFailures = 0;
   class SyntheticTransport extends AppServer {
     constructor(options) {
       super({ ...options, spawnProcess: (_executable, _args, options) =>
         spawn(process.execPath, [path.join(__dirname, 'fake-server.cjs')], options) });
     }
     request(method, ...args) {
+      if (accountFailures > 0 && method === 'account/read') {
+        accountFailures--;
+        return Promise.reject(Object.assign(Error('Synthetic: account changed'), { rpcCode: -32603 }));
+      }
       if (method === 'account/read') return Promise.resolve({ account: null });
       if (method === 'model/list') return Promise.resolve({ data: [], nextCursor: null });
       if (method === 'config/read') return Promise.resolve({ config: {} });
@@ -59,6 +63,7 @@ async function main() {
     const other = createSessionCore(host);
     const loaded = other.createSession({ key: s.key });
     assert.equal(loaded.draft, s.draft);assert.notEqual(other.sessions, core.sessions);
+    accountFailures = 1; // Codex may refuse the first read while its sign-in settles.
     const connection = core.connect();
     assert.equal(await core.connect(), await connection, 'Concurrent connects share the transport');
     const client = core.state.server;
@@ -67,6 +72,10 @@ async function main() {
     assert.deepEqual(await client.request('test/ping'), { ok: true });
     assert.equal(core.state.accountReadRevision, 1);
     assert.equal(core.state.catalogUpdatedAt, 1234567890);
+    accountFailures = 1;
+    const overtaken = core.refreshAccount(), newer = core.refreshAccount();
+    await newer;assert.equal(await overtaken, false, 'A newer read replaces a failed one without an error');
+    assert.equal(core.state.server, client);assert.equal(core.state.accountReadRevision, 2);
     assert.equal(core.mcpThreadConfig(s), null);
     s.mcpTask = true;assert.deepEqual(core.mcpThreadConfig(s), { features: { synthetic: true } });
     // Both hidden lifecycle branches still use the host's explicit visibility predicate.

@@ -103,10 +103,20 @@ async function main() {
     const lateRefresh = await create('late-refresh');
     await lateRefresh.provider.authenticate(); await lateRefresh.configure('refresh-late');
     await lateRefresh.cli.request('thread/read', {threadId:'synthetic-refresh'});
-    while (!(await lateRefresh.provider.status()).counts.handleRequest) await pause(10);
+    for (let tries = 0; !(await lateRefresh.provider.status()).counts.handleRequest; tries++) {assert(tries < 300, 'The renewal reached the provider'); await pause(10);}
     lateRefresh.cli.invalidateProvider(); await lateRefresh.provider.authenticate(); await pause(150);
     assert(lateRefresh.cli.authenticated, 'A refresh from the previous sign-in cannot end the new one');
     await lateRefresh.provider.dispose();
+    const held = await create('held-refresh');
+    await held.provider.authenticate(); await held.configure('refresh-held');
+    await held.cli.request('thread/read', {threadId:'synthetic-refresh'});
+    for (let tries = 0; !(await held.provider.status()).counts.handleRequest; tries++) {assert(tries < 300, 'The renewal reached the provider'); await pause(10);}
+    // Admission takes its own lease before the renewal is answered.
+    const heldTurn = await held.provider.prepareTurn(task('held')); assert.equal(heldTurn.kind, 'ready');
+    held.provider.releaseReserved(heldTurn.grant); assert(held.cli.authenticated);
+    assert.equal(held.cli.busy, false, 'A renewal overtaken by a new lease cannot keep the CLI busy');
+    assert.equal((await held.cli.request('config/read')).refreshReplies.length, 1, 'Codex still receives an answer');
+    await held.provider.dispose();
     const {provider, cli, configure} = await create('normal');
     await assert.rejects(cli.request('turn/start'), {code:'connection_unavailable'});
     await provider.authenticate(); assert(cli.authenticated); assert.equal(provider.accountGrant.binding.accountRevision, 1);

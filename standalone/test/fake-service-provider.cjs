@@ -3,7 +3,7 @@
 const {ProviderPeer, rpcError} = require('./service-provider-rpc.cjs');
 const {CAPABILITIES} = require('./service-provider-contract.cjs');
 let scenario = 'ready', accountGrant = null, idleGrant = null;
-let releasePrepare, releaseRefresh;
+let releasePrepare, releaseRefresh, releaseHeld;
 let statusChecks = 0;
 const counts = {authenticate:0, prepareTurn:0, handleRequest:0, turnStarted:0, turnTerminal:0};
 const peer = new ProviderPeer({readable:process.stdin, writable:process.stdout, call:async (method, params, context) => {
@@ -50,6 +50,7 @@ const peer = new ProviderPeer({readable:process.stdin, writable:process.stdout, 
       if (['scan-wait','scan-same','scan-invalid'].includes(scenario)) return {kind:'waitUntil', waitId:scenario === 'scan-invalid' ? 'foreign-wait' : params.waitId, resetAt:Date.now() + 30000, reason:'exhausted'};
       return {kind:'unavailable', code:scenario.slice(5), retryable:true, retryAfterMs:1000, messageKey:'synthetic.scan'};
     }
+    if (scenario === 'refresh-held') {releaseHeld?.(); await new Promise(resolve => setTimeout(resolve, 100));}
     if (scenario === 'refresh-barrier' && params.taskId === 'refresh-prepare') await new Promise(resolve => {releasePrepare = resolve;});
     if (scenario === 'slow') await new Promise(resolve => setTimeout(resolve, 80));
     if (scenario === 'wait') return {kind:'waitUntil', waitId:params.waitId, resetAt:Date.now() + 30000, reason:'low_remaining'};
@@ -73,6 +74,7 @@ const peer = new ProviderPeer({readable:process.stdin, writable:process.stdout, 
     releasePrepare?.(); releasePrepare = null;
     if (scenario.startsWith('refresh-refuse-')) return {kind:'cliResponse', requestId:params.request.id,
       response:{code:scenario.slice(15), messageKey:'SYNTHETIC_PRIVATE_DIAGNOSTIC'}};
+    if (scenario === 'refresh-held') await new Promise(resolve => {releaseHeld = resolve;});
     if (scenario === 'refresh-late') { await new Promise(resolve => {releaseRefresh = resolve;}); throw rpcError('STALE_FENCE'); }
     if (scenario === 'refresh-unavailable') return {kind:'unavailable', code:'PROVIDER_PROCESS_UNCERTAIN', retryable:false, retryAfterMs:0, messageKey:'SYNTHETIC_PRIVATE_DIAGNOSTIC'};
     if (scenario === 'refresh-rpc-refusal') throw rpcError('STALE_FENCE');

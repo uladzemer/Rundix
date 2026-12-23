@@ -2,7 +2,8 @@
 const {randomUUID} = require('node:crypto');
 const {providerWait} = require('./service-headless-host.cjs');
 const recovery=require('./task-recovery.cjs');
-// Accounts can join the pool long before a known reset, so waits are rechecked in between.
+// Accounts can join the pool or recover at any time, so no pause between checks,
+// whatever the reason, is much longer than recheckMs unless the provider asks for more.
 function createLimitPoller({host, pollMs = 15000, recheckMs = 120000, now = Date.now}) {
   let lastProbeAt = -Infinity, inFlight = false, closed = false, paused = false, backoff = 60000, nextConnectionCheckAt = 0, connectionBackoff = pollMs;
   const waiting = () => [...host.mcp.tasks.tasks.values()].filter(task => task.state === 'waiting_limit' && !task.cancelRequested);
@@ -43,7 +44,7 @@ function createLimitPoller({host, pollMs = 15000, recheckMs = 120000, now = Date
         const unknown = !wait.resetAt;
         const delay = Math.max(wait.retryAfterMs || result.retryAfterMs || 0, unknown ? backoff : 0);
         const next = now() + delay;
-        if (unknown) backoff = Math.min(backoff * 2, 900000); else backoff = 60000;
+        if (unknown) backoff = Math.min(backoff * 2, recheckMs); else backoff = 60000;
         for (const task of tasks.filter(task=>task.state==='waiting_limit' && !task.cancelRequested)) {
           task.retryNotBefore=now()+(wait.retryAfterMs || result.retryAfterMs || 0);
           const value = {resetAt:wait.resetAt, reason:wait.reason};
@@ -59,7 +60,7 @@ function createLimitPoller({host, pollMs = 15000, recheckMs = 120000, now = Date
         // A failed probe carries no new quota information. Keep each task's
         // quota schedule intact and back off only the connection retries.
         nextConnectionCheckAt=now()+connectionBackoff;
-        connectionBackoff=Math.min(connectionBackoff*2,Math.max(pollMs,900000));
+        connectionBackoff=Math.min(connectionBackoff*2,Math.max(pollMs,recheckMs));
         return;
       }
       const affected=error.providerOutcome?tasks:[due];

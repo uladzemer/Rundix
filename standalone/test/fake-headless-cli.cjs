@@ -68,6 +68,12 @@ readline.createInterface({input:process.stdin}).on('line', line => {
   if (heldLogin && fs.readFileSync(loginGate,'utf8')==='release') {
     output(heldLogin);heldLogin=null;
   }
+  // The remaining failures live in a file, so they also cover a replacement CLI.
+  const failures = message.method === 'account/read' && process.env.RUNDIX_SYNTHETIC_ACCOUNT_FAILURES;
+  if (failures && Number(fs.readFileSync(failures,'utf8')) > 0) {
+    fs.writeFileSync(failures,String(Number(fs.readFileSync(failures,'utf8')) - 1));
+    output({id:message.id, error:{code:-32603, message:process.env.RUNDIX_SYNTHETIC_ACCOUNT_ERROR || 'Synthetic: configuration changed; retry account/read'}}); return;
+  }
   if (message.method === 'account/read') result = {account:{type:'chatgpt', planType:'plus'}};
   if (message.method === 'account/rateLimits/read') result = {rateLimits:{primary:{usedPercent:1, windowDurationMins:300, resetsAt:Date.now() / 1000 + 3600}}};
   if (message.method === 'account/rateLimits/read' && quotaFile) {

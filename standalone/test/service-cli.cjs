@@ -43,7 +43,9 @@ async function main() {
       await holding.start(); await holding.stop();
       await holding.start(); assert(holding.ready, 'A descendant holding stdio cannot block the next CLI');
       const crashed = once(holding, 'disconnected'); direct.kill();
-      await Promise.race([crashed, delay(5000).then(() => {throw Error('Crash stayed unnoticed');})]);
+      let expired;
+      try {await Promise.race([crashed, new Promise((_, reject) => {expired = setTimeout(() => reject(Error('Crash stayed unnoticed')), 5000);})]);}
+      finally {clearTimeout(expired);}
     } finally {
       holding.dispose();
       for (const pid of fs.readFileSync(descendants, 'utf8').trim().split(' ')) try {process.kill(Number(pid));} catch {}
@@ -54,6 +56,23 @@ async function main() {
     assert.throws(() => cli.respond('synthetic-request', {}), {code:'connection_unavailable'});
     const initialGeneration = cli.binding.appServerGeneration;
     const config = await cli.request('config/read'); assert.equal(config.codexHome, home);
+    const retried = [], failNext = failure => cli.request('thread/name/set', {name:JSON.stringify(failure)});
+    cli.on('readRetried', retry => retried.push(retry));
+    await failNext({count:2}); assert.equal((await cli.request('account/read')).account.type, 'chatgpt');
+    assert.deepEqual(retried, Array(2).fill({method:'account/read', reason:'configuration_changed'}), 'A read refused while the sign-in settles is repeated');
+    await failNext({count:3}); await assert.rejects(cli.request('account/read'), error => error.code === 'rejected' && !(JSON.stringify(error) + error.message).includes('SYNTHETIC_PRIVATE'));
+    await failNext({count:1, message:'SYNTHETIC_PRIVATE'}); await cli.request('account/rateLimits/read');
+    assert.deepEqual(retried.at(-1), {method:'account/rateLimits/read', reason:'other'});
+    // The account can change on the same process while a repeat is pending.
+    await failNext({count:1}); const reads = async () => (await cli.request('config/read')).methods.filter(method => method === 'account/read').length;
+    const readsBefore = await reads(), overtaken = assert.rejects(cli.request('account/read'), {code:'rejected', temporary:true});
+    await delay(50); cli.beginProviderTransaction({leaseId:'synthetic-overtaking-grant', leaseRevision:1}).close(); await overtaken;
+    assert.equal(await reads(), readsBefore + 1, 'A read is never repeated for another lease or account');
+    const attempts = retried.length;
+    for (const failure of [{code:-32603, message:'workspace routing discovery unauthorized (401)'}, {code:-32603, message:'Synthetic: Forbidden'}, {code:-32600, message:'Synthetic invalid account'}]) {
+      await failNext({count:1, ...failure}); await assert.rejects(cli.request('account/read'), {code:'rejected'}); await cli.request('account/read');
+    }
+    assert.equal(retried.length, attempts, 'A definite account problem is not repeated');
     await cli.request('account/read'); await gated(); // personal account/read never opens gate
     const {argv, opts} = starts[0];
     assert.deepEqual(argv, ['app-server', '--listen', 'stdio://', '-c', 'features.default_mode_request_user_input=true',

@@ -110,6 +110,7 @@ class ServiceProvider extends EventEmitter {
         const fence = cli.fence;
         void this.handleRequest(request).catch(() => {
           if (this.#cli === cli) {try {this.#refuseRefresh(cli, request, 'PROVIDER_PROCESS_UNCERTAIN', fence);} catch {}}
+          try {if (cli.declineProviderRequest(request)) this.#log('cli_refresh_declined');} catch {}
         });
       }
     });
@@ -128,6 +129,7 @@ class ServiceProvider extends EventEmitter {
       this.#account = null; this.emit('connectionChanged', {reason:'connection_changed'});
       void cli.stop().catch(()=>{});
     });
+    cli.on('readRetried', retry => this.#log('cli_read_retried', retry));
     cli.on('loginQuarantineEntered', () => this.#log('cli_login_quarantine_entered'));
     cli.on('loginQuarantineCleared', () => this.#log('cli_login_quarantine_cleared'));
     cli.on('exited', ({binding, exitCode, signal}) => {

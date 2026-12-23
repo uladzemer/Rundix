@@ -308,7 +308,8 @@ wake them. Cancelling a wait is saved before provider cancellation; an explicit
 continuation after cancellation allocates a new wait identity.
 
 `service-limit-poller.cjs` owns one in-flight probe and a shared unknown backoff
-1/2/4/8/15 minutes, honoring retryAfterMs as a lower bound. Tick defaults to 15 s;
+of 1, then 2 minutes, honoring retryAfterMs as a lower bound. Connection failures
+back off up to the same 2 minutes. Tick defaults to 15 s;
 known reset and idle turn completion trigger fresh probes/admissions. Unchanged
 quota results do not bump visible revisions. Provider action-required errors
 wake tasks as errors while preserving unsent input. `service-task-rpc.cjs` tests

@@ -6,7 +6,7 @@ function boundedLogger(root) {
   const directory = path.join(root, 'diagnostics'); fs.mkdirSync(directory, {recursive:true, mode:0o700});
   const file = index => path.join(directory, 'service-' + index + '.log');
   const codes = new Set(['host_error', 'cli_stopped', 'service_started', 'service_stopped', 'idle_exit_failed', 'provider_unavailable','archive_record_corrupt','archive_record_unavailable','archive_index_corrupt','archive_index_unavailable',
-    'provider_auth_started','provider_auth_ready','provider_auth_failed','cli_read_binding_changed','cli_read_failed',
+    'provider_auth_started','provider_auth_ready','provider_auth_failed','cli_read_binding_changed','cli_read_failed','cli_read_retried','cli_refresh_declined',
     'cli_child_exited','cli_exit_active_turn','cli_exit_idle','cli_restart_started','cli_restart_ready','cli_restart_failed',
     'cli_restart_refused','cli_login_quarantine_entered','cli_login_quarantine_cleared',
     'provider_admission_ready','provider_admission_failed','provider_admission_auth_required','provider_account_refresh_deferred',
@@ -20,6 +20,7 @@ function boundedLogger(root) {
     'SERVICE_READINESS_EXHAUSTED','PROVIDER_UNAVAILABLE','PROVIDER_PROTOCOL_INVALID','rejected','connection_unavailable',
     'PROVIDER_CONFIG_INVALID','STALE_FENCE','INVALID_REVISION_STEP','METHOD_NOT_SUPPORTED']);
   const restartReasons = {
+    cli_read_retried:new Set(['configuration_changed', 'account_changed', 'timeout', 'discovery_failed', 'other']),
     cli_restart_started:new Set(['recovery_required', 'login_quarantined', 'provider_reconnect']),
     cli_restart_failed:new Set(['startup_failed', 'recovery_required', 'config_changed', 'connection_changed']),
     cli_restart_refused:new Set(['busy_active', 'config_pending']),

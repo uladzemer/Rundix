@@ -31,6 +31,24 @@ async function scenario(parallel, transient=false) {
     if(transient)assert.equal(attempts,2,'Only a definite pre-dispatch bootstrap is retried');
   }finally{await host?.dispose({force:true});await data.close();fs.rmSync(root,{recursive:true,force:true});}
 }
+// Codex can refuse account/read while its own sign-in is still settling.
+async function settlingSignIn(failures,refusal) {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rundix-settling-synthetic-')),remaining=path.join(root,'synthetic-failures');
+  fs.writeFileSync(remaining,String(failures));
+  const data=fixture(root,{cliEnv:{RUNDIX_SYNTHETIC_ACCOUNT_FAILURES:remaining,...(refusal?{RUNDIX_SYNTHETIC_ACCOUNT_ERROR:refusal}:{})}});let host;
+  try {
+    host=await createHeadlessHost({root,generation:'synthetic-settling',...data.hostOptions});
+    const project=path.join(root,'synthetic-project');fs.mkdirSync(project);
+    const task=await host.mcp.tasks.call('submit_task',{requestId:'synthetic-settling',description:'Synthetic task',acceptanceCriteria:'Synthetic success',projectDirectory:project});
+    const done=await host.mcp.tasks.call('wait_task',{taskId:task.taskId,waitSeconds:20});
+    if(refusal){
+      assert.equal(done.state,'error');assert.equal(fs.readFileSync(remaining,'utf8'),String(failures-1),'A definite refusal is read once');return;
+    }
+    assert.equal(done.state,'completed','A settling sign-in cannot fail the first task');
+    assert.equal(fs.readFileSync(remaining,'utf8'),'0');
+    if(failures<3)assert.equal(data.children.length,2,'Repeating the read keeps the same CLI');
+  }finally{await host?.dispose({force:true});await data.close();fs.rmSync(root,{recursive:true,force:true});}
+}
 async function boundedFailure(code,{recover=false,expire=false,hang=false}={}){
   const {MAX_ATTEMPTS,BUDGET_MS,progress}=require('../runtime/service-readiness.cjs');
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'rundix-budget-synthetic-'));
@@ -127,6 +145,7 @@ async function cancelAfterDeadline(){
   for(const code of ['AUTH_REQUIRED','AUTH_REVOKED','PROVIDER_CONFIG_INVALID','STORE_UNAVAILABLE'])
     assert(!startupFailure(Object.assign(Error('Synthetic access refusal'),{code}),'authentication').retryable);
   await scenario(1);await scenario(2);await scenario(1,true);
+  await Promise.all([settlingSignIn(2),settlingSignIn(4),settlingSignIn(4,'Synthetic unauthorized (401)')]);
   await boundedFailure('PROVIDER_UNAVAILABLE');
   await boundedFailure('BUSY_ACTIVE',{recover:true});
   await boundedFailure('PROVIDER_UNAVAILABLE',{expire:true});

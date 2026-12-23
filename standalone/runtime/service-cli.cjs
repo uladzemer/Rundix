@@ -5,6 +5,7 @@ const {EventEmitter} = require('node:events');
 const {randomUUID} = require('node:crypto');
 const {spawn} = require('node:child_process');
 const {AppServer} = require('./transport.cjs');
+const {requestRead, repeatable} = require('./read-retry.cjs');
 
 const METHODS = new Set(['model/list', 'config/read', 'account/read',
   'account/rateLimits/read', 'thread/start', 'thread/resume', 'thread/read',
@@ -17,9 +18,10 @@ function unavailable(reason = 'action_required') {
     {code:'connection_unavailable', reason, deliveryUncertain:false});
 }
 function rejected(error) {
-  // CLI text stays private; only the typed fact that a thread has no rollout survives.
+  // CLI text stays private; only typed facts survive: a thread has no rollout,
+  // or a read failed temporarily and may be repeated later.
   return Object.assign(Error('CLI request failed.'), {code:'rejected', deliveryUncertain:error?.deliveryUncertain !== false,
-    ...(/no rollout/i.test(error?.message || '') ? {missingRollout:true} : {})});
+    ...(/no rollout/i.test(error?.message || '') ? {missingRollout:true} : {}), ...(repeatable(error) ? {temporary:true} : {})});
 }
 const {serviceEnvironment:environment} = require('./service-environment.cjs');
 function safeRevision(value) { return Number.isSafeInteger(value) && value >= 0; }
@@ -55,12 +57,6 @@ class ServiceAppServer extends EventEmitter {
     this.#options = {executable, cwd, env:environment(env), spawnProcess:(...args) => {
       const child = (spawnProcess || spawn)(...args);
       const binding=this.binding;
-      // A command started by the CLI can inherit its pipes and outlive it, so
-      // close would never follow exit. Let final messages drain, then close them.
-      child.once('exit', () => {
-        const drain = setTimeout(() => {for (const stream of [child.stdin, child.stdout, child.stderr]) stream?.destroy();}, 1000);
-        child.once('close', () => clearTimeout(drain));
-      });
       this.#exit = new Promise(resolve => child.once('close', (exitCode, signal) => {
         resolve();
         this.emit('exited', {binding, exitCode, signal});
@@ -148,8 +144,12 @@ class ServiceAppServer extends EventEmitter {
   }
   async #request(cli, method, params, timeoutMs, onLateResult) {
     if (this.#cli !== cli || !cli) throw unavailable('connection_changed');
+    // One process can change its account or lease; a repeat belongs to the old one.
+    const fence = this.fence, auth = this.#auth;
+    const current = () => this.#cli === cli && this.#auth === auth && sameFence(fence, this.fence);
     try {
-      const result = await cli.request(method, params, timeoutMs, onLateResult);
+      const result = await requestRead((name, args, budget) => cli.request(name, args, budget, onLateResult), method, params,
+        {timeoutMs, current, onRetry:retry => this.emit('readRetried', retry)});
       if (this.#cli !== cli) throw Object.assign(unavailable('connection_changed'), {deliveryUncertain:true});
       return result;
     } catch (error) {
@@ -293,6 +293,14 @@ class ServiceAppServer extends EventEmitter {
     // Consume before sending. A lost error ACK never permits refresh replay.
     this.invalidateProvider();
     return this.#cli.respond(id, null, {code:numeric, message:'Provider access is unavailable. Open connection settings and reconnect.', data:{code}});
+  }
+  // A lease can change while the provider is still answering. Its late answer is
+  // unusable, but an unanswered request would keep this CLI busy indefinitely.
+  declineProviderRequest(request) {
+    const id = String(request?.id);
+    if (!this.#cli || this.#requests.get(id) !== request || !this.#claimedRequests.has(id)) return false;
+    this.#requests.delete(id); this.#claimedRequests.delete(id);
+    return this.#cli.respond(request.id, null, {code:-32000, message:'Connection authorization changed. Retry the request.'});
   }
   ownsProviderRequest(request, fence) {
     return this.#requests.get(String(request?.id)) === request && this.#claimedRequests.has(String(request?.id)) && sameFence(fence, this.fence);

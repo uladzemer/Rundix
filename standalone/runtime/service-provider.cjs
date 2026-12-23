@@ -507,13 +507,19 @@ class ServiceProvider extends EventEmitter {
       throw error;
     }
   }
-  terminal({turnLeaseId, taskId, runId, turnId, trigger = 'terminal', limitReached = false, reconciled = false}) {
+  terminal({turnLeaseId, taskId, runId, turnId, trigger = 'terminal', limitReached = false, authorizationLost = false, reconciled = false}) {
     const grant = this.#turns.get(turnLeaseId);
     const observedTerminal=grant && (grant.observedCompleted===turnId || reconciled && equal(identity(grant.binding),identity(this.#cli?.binding)));
     const matchesTurn = grant && (trigger==='confirmedCliExit' ? this.#exited.has(grant.binding.appServerGeneration) && turnId===(grant.turnId || grant.observedTurnId || null) : grant.turnId === turnId || !grant.turnId && grant.observedTurnId === turnId && observedTerminal);
     if (!grant || grant.taskId !== taskId || grant.runId !== runId || !matchesTurn || !['terminal', 'confirmedCliExit'].includes(trigger)) throw rpcError('STALE_FENCE');
-    this.#event('turnTerminal', {taskId, spaceId:grant.spaceId, runId, turnId, turnLeaseId, trigger, ...(limitReached || grant.limitReached ? {limitReached:true} : {})}, {...this.authority,binding:grant.binding});
-    this.#turns.delete(turnLeaseId); this.#revoke(grant); this.emit('idle');
+    this.#event('turnTerminal', {taskId, spaceId:grant.spaceId, runId, turnId, turnLeaseId, trigger, ...(limitReached || grant.limitReached ? {limitReached:true} : {}),
+      ...(authorizationLost ? {authorizationLost:true} : {})}, {...this.authority,binding:grant.binding});
+    this.#turns.delete(turnLeaseId); this.#revoke(grant);
+    // The rejected sign-in must not admit another turn; the next one authenticates again.
+    if (authorizationLost && this.#account && equal(identity(this.#account.binding), identity(grant.binding))) {
+      const account = this.#account; this.#account = null;
+      this.#cli?.invalidateProvider(); this.#revoke(account);
+    } this.emit('idle');
   }
   releaseReserved(grant) {
     const owned = this.#turns.get(grant?.leaseId);

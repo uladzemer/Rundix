@@ -26,6 +26,10 @@ async function main() {
     assert.equal(saves, 100); assert.equal(schedules, 1); assert([...tasks.values()].every(task => task.state === 'queued'));
     const one = tasks.values().next().value; one.state = 'waiting_limit'; one.waitingLimit = {resetAt:now + 100, reason:'low_remaining'};
     await poller.tick(); assert.equal(calls, 3); now += 100; await poller.tick(); assert.equal(calls, 4, 'Known reset requires a fresh probe');
+    // An account added to the pool is found long before the known reset.
+    one.state = 'waiting_limit'; one.waitingLimit = {resetAt:now + 86400000, reason:'exhausted'};one.nextCheckAt=now;
+    now += 119999; await poller.tick(); assert.equal(calls, 4, 'Early rechecks are rate limited');
+    now++; await poller.tick(); assert.equal(calls, 5); assert.equal(one.state, 'queued', 'A new account ends the wait before the reset'); calls--;
     one.state = 'waiting_limit'; one.waitingLimit = {resetAt:null, reason:'active_turns'}; one.nextCheckAt = now + 500;one.retryNotBefore=now+500;
     provider.emit('idle'); await Promise.resolve(); assert.equal(calls, 4); now += 500; await poller.tick(); assert.equal(calls, 5);
     const fresh={taskId:'synthetic-new',space:'synthetic-other-space',waitId:'synthetic-new-wait',state:'waiting_limit',waitingLimit:{resetAt:null,reason:'active_turns'},nextCheckAt:now};

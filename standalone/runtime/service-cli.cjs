@@ -67,7 +67,8 @@ class ServiceAppServer extends EventEmitter {
   get binding() { return this.#binding ? {...this.#binding} : null; }
   get ready() { return this.#ready; }
   get needsRestart() { return !this.#ready || this.#authUncertain; }
-  get needsAuthentication() { return this.needsRestart || this.#binding.accountRevision === 0; }
+  // A refused renewal keeps the process and its revision but ends the sign-in.
+  get needsAuthentication() { return this.needsRestart || !this.#authenticated; }
   get replacedGeneration() { return this.#replacedGeneration; }
   get authenticated() { return this.#authenticated; }
   get busy() { return !!(this.#cli?.pending.size || this.#requests.size || this.#auth?.active); }

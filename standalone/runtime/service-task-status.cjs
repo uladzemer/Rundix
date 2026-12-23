@@ -1,5 +1,5 @@
 // Service-only observation: metadata and one turn, never full rollout hydration.
-const {usageLimit}=require('./task-recovery.cjs');
+const {usageLimit,authorizationFailure}=require('./task-recovery.cjs');
 const {readItem}=require('./session.cjs');
 const {lostEmptyThread}=require('./session-resume.cjs');
 const inputRecovery=require('./mcp-input-recovery.cjs');
@@ -78,7 +78,7 @@ function createTaskStatus({core,provider,now=Date.now,status,finishRun,runs}) {
       session.lastTurnStatus=!busy && last?.status==='inProgress'?'restartInterrupted':last?.status;
       session.error=busy?null:last?.error?.message || null;
       // A limit the client already answered with its own input never re-arms a continuation.
-      if(last && usageLimit(last.error) && last.id!==task.handledExhaustedTurnId)task.exhaustedTurnId=last.id;
+      if(last && (usageLimit(last.error) || authorizationFailure(last.error)) && last.id!==task.handledExhaustedTurnId)task.exhaustedTurnId=last.id;
       else if(!busy && last?.status==='completed')delete task.exhaustedTurnId;
       task.lastStatusReadAt=now();task.needsReconcile=false;
       await core.save(session);

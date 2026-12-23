@@ -114,7 +114,12 @@ function createSessionCore(host) {
       };
       providerClients.set(client, {
         async request(...args) { assertOwner(); const result = await client.request(...args); assertOwner(); return result; },
-        respond(...args) { assertOwner(); return client.respond(...args); },
+        respond(...args) {
+          assertOwner();
+          // A refused renewal can end the running turns with an untyped error.
+          if (args[2]) deps.limitRecovery?.authorizationRefused(client);
+          return client.respond(...args);
+        },
       });
     }
     return providerClients.get(client);

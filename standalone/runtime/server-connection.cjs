@@ -123,7 +123,9 @@ async function connect(deps) {
           deps.connections.assertCurrent(owner);
           return provider.handleRequest(deps.providerClient(client, owner), request);
         }).catch(() => {
-          if (deps.server === client) client.respond(request.id, null, {code:-32000,message:'Connection authorization is unavailable. Retry after reconnecting.'});
+          if (deps.server !== client) return;
+          deps.limitRecovery?.authorizationRefused(client);
+          client.respond(request.id, null, {code:-32000,message:'Connection authorization is unavailable. Retry after reconnecting.'});
         });
         return;
       }

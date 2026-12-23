@@ -1,5 +1,6 @@
 // Host state is supplied explicitly; mutable values are read through deps.
 const timing = { accountWaitMs: 20000 };
+const MAX_ACCOUNT_RECOVERIES = 5;
 async function send(deps, s, text, attached=s.attachments, options={}) {
   deps.capacityRecovery?.beforeSend(s,options);
   deps.limitRecovery?.beforeSend(s,options);
@@ -56,11 +57,22 @@ async function send(deps, s, text, attached=s.attachments, options={}) {
   await ensureDirectory(true);
   await deps.applyPendingMode(s);
   const accountRevisionBeforeConnect=deps.accountReadRevision;
-  await deps.recoverConnection?.(options.requiredConnection);
-  await deps.connect();
-  if(options.requiredConnection && (deps.activeConnection?.id!==options.requiredConnection.id || deps.activeConnection?.revision!==options.requiredConnection.revision || !deps.activeConnection?.provider))throw Error('MCP task connection changed.');
-  deps.connections.assertCurrent(deps.activeConnection);
-  if (deps.activeConnection.provider) await deps.activeConnection.provider.authenticate(deps.providerClient(deps.server, deps.activeConnection));
+  // Nothing is sent before sign-in succeeds. A provider may report that its account
+  // needs a new sign-in and choose another one, so a bounded number of retries is safe.
+  let authorizationFailed=deps.limitRecovery?.takeAuthorizationFailure?.(deps.activeConnection)===true;
+  for(let recovery=0;;recovery++) {
+    try {
+      await deps.recoverConnection?.(options.requiredConnection,{authorizationFailed});
+      await deps.connect();
+      if(options.requiredConnection && (deps.activeConnection?.id!==options.requiredConnection.id || deps.activeConnection?.revision!==options.requiredConnection.revision || !deps.activeConnection?.provider))throw Error('MCP task connection changed.');
+      deps.connections.assertCurrent(deps.activeConnection);
+      if (deps.activeConnection.provider) await deps.activeConnection.provider.authenticate(deps.providerClient(deps.server, deps.activeConnection));
+      break;
+    } catch(error) {
+      if(error?.accountUnavailable!==true || !deps.recoverConnection || recovery>=MAX_ACCOUNT_RECOVERIES)throw error;
+      authorizationFailed=true;
+    }
+  }
   // A cold connection already read the account and loaded its model catalog.
   const initializedHere=deps.accountReadRevision!==accountRevisionBeforeConnect;
   const accountChanged=initializedHere ? false : await deps.refreshAccount();

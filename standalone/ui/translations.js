@@ -91,6 +91,8 @@
   "Codex повторяет запрос…": "Codex is retrying…",
   "Автопродолжение отменено: состояние сессии изменилось.": "Auto-continue cancelled: session state changed.",
   "Автопродолжение ожидает доступности соединения. Продолжите вручную.": "Auto-continue is waiting for the connection. Continue manually.",
+  "Вход аккаунта перестал действовать. Через {0} с подключение восстановит вход или выберет другой аккаунт и продолжит задачу. Попытка {1}/{2}. Контекст и черновик сохранены.": "The account sign-in stopped working. In {0} s the connection will restore it or choose another account and continue the task. Attempt {1}/{2}. Context and draft are saved.",
+  "Вход аккаунта перестал действовать. Подключение восстанавливает вход или выбирает другой аккаунт. Попытка {0}/{1}. Контекст и черновик сохранены.": "The account sign-in stopped working. The connection is restoring it or choosing another account. Attempt {0}/{1}. Context and draft are saved.",
   "Лимит аккаунта исчерпан. Через {0} с подключение выберет другой аккаунт и продолжит задачу. Попытка {1}/{2}. Контекст и черновик сохранены.": "The account limit is exhausted. In {0} s the connection will choose another account and continue the task. Attempt {1}/{2}. Context and draft are preserved.",
   "Лимит аккаунта исчерпан. Подключение выбирает другой аккаунт, чтобы продолжить задачу. Попытка {0}/{1}. Контекст и черновик сохранены.": "The account limit is exhausted. The connection is choosing another account to continue the task. Attempt {0}/{1}. Context and draft are preserved.",
   "Автопродолжение отменено: другие задачи не завершились. Продолжите вручную.": "Auto-continue cancelled: other tasks did not finish. Continue manually.",

@@ -153,6 +153,35 @@ async function repeatedLimit(){
   }finally{poller?.dispose();await host?.dispose({force:true});await data.close();}
 }
 
+async function lostSignIn(refused){
+  const directory=project('lost-sign-in-'+refused);
+  const data=fixture(directory,{cliEnv:refused?{RUNDIX_SYNTHETIC_REFRESH:'once'}:{RUNDIX_SYNTHETIC_UNAUTHORIZED:'1'}});
+  let now=Date.now(),host,poller;const sends=[];
+  const makeCli=data.hostOptions.providerOptions.createCli;
+  data.hostOptions.providerOptions.createCli=options=>{const cli=makeCli(options),request=cli.request.bind(cli);cli.request=(method,params,...args)=>{if(method==='turn/start')sends.push(params);return request(method,params,...args);};return cli;};
+  try{
+    host=await createHeadlessHost({root:directory,generation:'synthetic-sign-in',clock:{now:()=>now,setTimeout,clearTimeout},taskOptions:{scope:()=> 'synthetic-space'},...data.hostOptions});
+    await host.core.connect();
+    if(refused)await host.provider.configureByClient({clientId:'synthetic',operationId:'synthetic-refuse',expectedSelectionRevision:1,action:'synthetic',payload:{scenario:'refresh-refuse-AUTH_REQUIRED'}});
+    const submitted=await host.mcp.tasks.call('submit_task',{requestId:'synthetic-sign-in',description:'Synthetic original',acceptanceCriteria:'Synthetic check',projectDirectory:directory});
+    const row=host.mcp.tasks.get(submitted.taskId);await until(host,()=>row.state==='waiting_limit');
+    assert.equal(host.provider.activeTurns,0);assert.equal(host.provider.cli.needsAuthentication,true,'A lost sign-in is never reused for the next turn');
+    poller=createLimitPoller({host,now:()=>now,pollMs:1000000});await poller.tick();
+    await until(host,()=>row.state==='completed');
+    assert.equal(sends.length,2);assert.equal(sends[1].threadId,sends[0].threadId);assert.equal(sends[1].input[0].text,recovery.CONTINUE);
+  }finally{poller?.dispose();await host?.dispose({force:true});await data.close();}
+}
+
+function continuationBudget(){
+  const row={nextInput:recovery.CONTINUE,limitContinuation:{state:'pending'}};let sent=0;
+  while(!recovery.continuationBlocked(row) && sent<100){row.autoLimit=recovery.countContinuation(row,'synthetic-generation-'+sent,0);sent++;}
+  assert.equal(sent,recovery.MAX_TOTAL_CONTINUATIONS,'Every account change continues, up to a hard cap');
+  row.autoLimit=undefined;sent=0;
+  while(!recovery.continuationBlocked(row) && sent<100){row.autoLimit=recovery.countContinuation(row,'synthetic-generation',0);sent++;}
+  assert.equal(sent,recovery.MAX_CONTINUATIONS,'Repeats on one account stay bounded');
+  recovery.refundContinuation(row);assert.equal(recovery.continuationBlocked(row),false);
+}
+
 async function exitDuringLimit(kind){
   const directory=project(kind),gate=path.join(directory,'synthetic-dispatch-gate');
   const automatic=kind!=='clarification-at-limit', nextLimit=kind!=='automatic-exit-without-limit';
@@ -991,7 +1020,7 @@ async function resendPlainInput(){
   await recoverAfterFailedIdleReconnect();
   await recoverAfterFailedIdleReconnect(true);
   await emptyThreadWithNewerInput();
-  await emptyThreadServiceRestart();await restartInterruption();await lostEmptyThread();await queuedInput();await windowsAndSlowRecovery();await lightweightStatus();await repeatedLimit();await historyRecovery();await preparingRestart();await generationAndPredispatchExit(false);await generationAndPredispatchExit(true);await freshThreadGenerationChange();
+  await emptyThreadServiceRestart();await restartInterruption();await lostEmptyThread();await queuedInput();await windowsAndSlowRecovery();await lightweightStatus();await repeatedLimit();continuationBudget();await lostSignIn(false);await lostSignIn(true);await historyRecovery();await preparingRestart();await generationAndPredispatchExit(false);await generationAndPredispatchExit(true);await freshThreadGenerationChange();
   await exitDuringLimit('clarification-at-limit');await exitDuringLimit('automatic-exit-without-limit');await exitDuringLimit('automatic-exit-with-new-limit');await replyWithQueuedInput(false);await replyWithQueuedInput(true);
   for(const phase of ['before-write','before-ack','after-ack'])await dispatchRestart(phase);
   await lateAck();await lateAck(true);await attemptAttribution();await definiteDispatchRefusal(true);await definiteDispatchRefusal(false);settledInput();await resendPlainInput();

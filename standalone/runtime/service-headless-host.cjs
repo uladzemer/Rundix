@@ -47,7 +47,7 @@ async function createHeadlessHost({root, generation, providerOptions = {}, resol
   };
   function finishRun(row, turnId, reconciled=false) {
     if (row.turnId && row.turnId !== turnId || runs.get(row.threadId) !== row) return false;
-    try { provider.terminal({turnLeaseId:row.grant.leaseId, taskId:row.taskId, runId:row.grant.runId, turnId, limitReached:row.limitTurnId===turnId, reconciled}); }
+    try { provider.terminal({turnLeaseId:row.grant.leaseId, taskId:row.taskId, runId:row.grant.runId, turnId, limitReached:row.limitTurnId===turnId, authorizationLost:row.unauthorizedTurnId===turnId, reconciled}); }
     catch (error) { if (error.code !== 'STALE_FENCE') logger({code:'host_error'}); return false; }
     row.turnId = turnId; runs.delete(row.threadId); return true;
   }
@@ -95,6 +95,15 @@ async function createHeadlessHost({root, generation, providerOptions = {}, resol
         if (row && message.method === 'turn/completed') {
           const turnId = message.params?.turn?.id;
           if (typeof turnId === 'string') {
+            // A lost sign-in says nothing about quota: the provider may choose another
+            // account, then the same chat continues exactly as after a usage limit.
+            if(message.params.turn.status==='failed' && row.limitTurnId!==turnId && task && (!row.turnId || row.turnId===turnId) &&
+              (row.authRefused || recovery.authorizationFailure(message.params.turn.error))) {
+              // A refused renewal was already judged by the provider itself.
+              if(!row.authRefused)row.unauthorizedTurnId=turnId;
+              task.exhaustedTurnId=turnId;
+              try{mcp.tasks.save(task);}catch{logger({code:'host_error'});}
+            }
             if(message.params.turn.status==='completed' && row.limitTurnId===turnId) {
               try{provider.noteUsageLimit({turnLeaseId:row.grant.leaseId,turnId,limitReached:false});}catch{logger({code:'host_error'});}
               delete row.limitTurnId;
@@ -234,7 +243,7 @@ async function createHeadlessHost({root, generation, providerOptions = {}, resol
         const dispatchState={deliveryPhase:'dispatching',lastActivityAt:clock.now()};
         if(ownsInput)dispatchState.queuedRecoveryInput=false;
         if(automatic){
-          dispatchState.autoLimit={consecutive:(task.autoLimit?.consecutive || 0)+1,lastSentAt:clock.now()};
+          dispatchState.autoLimit=recovery.countContinuation(task,this.cli.binding?.appServerGeneration,clock.now());
           dispatchState.limitContinuation={...task.limitContinuation,state:'dispatching'};
         }
         const session=core.sessions.get(task.sessionKey);
@@ -283,7 +292,7 @@ async function createHeadlessHost({root, generation, providerOptions = {}, resol
             error.refusedInputAttemptId=inputAttemptId;
             if(task.inputAttempt?.id===inputAttemptId)task.inputAttempt.refused=true;
           }
-          if(row.dispatchedInput?.automatic && task.limitContinuation?.state==='dispatching'){task.limitContinuation.state='pending';task.autoLimit.consecutive=Math.max(0,task.autoLimit.consecutive-1);}
+          if(row.dispatchedInput?.automatic && task.limitContinuation?.state==='dispatching'){task.limitContinuation.state='pending';recovery.refundContinuation(task);}
           runs.delete(params.threadId);
         }
         else {
@@ -357,6 +366,8 @@ async function createHeadlessHost({root, generation, providerOptions = {}, resol
       const row = [...runs.values()].find(value => value.taskId === taskId && value.grant.leaseId === turnLeaseId);
       const task = row && mcp.tasks.tasks.get(taskId);
       if (!task) continue;
+      // A refused renewal ends this turn; its completion decides whether the task continues.
+      if (code === 'AUTH_REQUIRED') {row.authRefused = true;continue;}
       task.providerFailureCode = code; task.state = 'error'; task.recoveryRequired = true;
       task.error = 'action_required: Open companion connection settings and reconnect.';
       task.progress = 'Provider action required'; mcp.tasks.save(task);

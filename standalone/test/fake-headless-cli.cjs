@@ -134,7 +134,13 @@ readline.createInterface({input:process.stdin}).on('line', line => {
           ...(process.env.RUNDIX_SYNTHETIC_QUESTION==='1'?{questions:[{id:'synthetic-choice',question:'Synthetic choice?',options:[{label:'Synthetic option',description:'Synthetic option description'}]}]}:{command:'synthetic-check',availableDecisions:['accept','decline']})}});return;
     }
     if(process.env.RUNDIX_SYNTHETIC_HOLD==='1')return;
-    if (process.env.RUNDIX_SYNTHETIC_REFRESH === '1') {
+    if (process.env.RUNDIX_SYNTHETIC_UNAUTHORIZED === '1' && thread.turns.length === 1) {
+      setTimeout(() => {
+        turn.status = 'failed';turn.error = {message:'Synthetic sign-in failure', codexErrorInfo:'unauthorized'};persist(thread);
+        output({method:'turn/completed', params:{threadId:thread.id, turn:{...turn}}});
+      }, 60);return;
+    }
+    if (process.env.RUNDIX_SYNTHETIC_REFRESH === '1' || process.env.RUNDIX_SYNTHETIC_REFRESH === 'once' && thread.turns.length === 1) {
       output({id:'synthetic-refresh-request', method:'account/chatgptAuthTokens/refresh', params:{reason:'synthetic-refresh'}});
       setTimeout(() => {turn.status = 'failed';output({method:'turn/completed', params:{threadId:thread.id, turn:{...turn}}});}, 250);
       return;

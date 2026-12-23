@@ -2,15 +2,18 @@
 const {randomUUID} = require('node:crypto');
 const {providerWait} = require('./service-headless-host.cjs');
 const recovery=require('./task-recovery.cjs');
-function createLimitPoller({host, pollMs = 15000, now = Date.now}) {
-  let inFlight = false, closed = false, paused = false, backoff = 60000, nextConnectionCheckAt = 0, connectionBackoff = pollMs;
+// Accounts can join the pool long before a known reset, so waits are rechecked in between.
+function createLimitPoller({host, pollMs = 15000, recheckMs = 120000, now = Date.now}) {
+  let lastProbeAt = -Infinity, inFlight = false, closed = false, paused = false, backoff = 60000, nextConnectionCheckAt = 0, connectionBackoff = pollMs;
   const waiting = () => [...host.mcp.tasks.tasks.values()].filter(task => task.state === 'waiting_limit' && !task.cancelRequested);
   async function tick() {
     if (closed || paused) return;
     const tasks = waiting();
     if (closed || inFlight || !tasks.length || now()<nextConnectionCheckAt) return;
-    const due = tasks.find(task => now() >= Math.max(task.nextCheckAt || 0, task.waitingLimit?.resetAt || 0));
+    const recheck = now() - lastProbeAt >= recheckMs;
+    const due = tasks.find(task => now() >= (task.nextCheckAt || 0) && (recheck || now() >= (task.waitingLimit?.resetAt || 0)));
     if (!due) return;
+    lastProbeAt = now();
     inFlight = true;
     const release=host.mcp.tasks.holdTask?.(due);
     try {

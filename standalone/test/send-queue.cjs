@@ -712,7 +712,7 @@ async function capacityChecks() {
 }
 
 async function limitChecks() {
-  const {createLimitRecovery,DELAY_MS,MAX_CONTINUATIONS}=require('../runtime/limit-recovery.cjs');
+  const {createLimitRecovery,DELAY_MS,MAX_CONTINUATIONS,MAX_TOTAL}=require('../runtime/limit-recovery.cjs');
   const {CONTINUE}=require('../runtime/model-capacity.cjs');
   const limitError={message:'Synthetic usage limit',codexErrorInfo:'usageLimitExceeded'};
   function setup({recovers=true}={}) {
@@ -740,7 +740,7 @@ async function limitChecks() {
     const f=setup();f.s.draft='Synthetic newer draft';
     f.decision=()=>{f.context.account={type:'chatgpt',email:'synthetic-second@example.test'};return {reconnected:true};};
     f.fail();f.fail();assert.equal(f.timers.size,1,'Duplicate failure schedules once');
-    assert.equal(f.s.limitRetry.attempt,1);assert.equal(f.s.limitRetry.max,MAX_CONTINUATIONS);
+    assert.equal(f.s.limitRetry.attempt,1);assert.equal(f.s.limitRetry.max,MAX_TOTAL);
     await f.advance(DELAY_MS-1);assert.equal(f.starts().length,0);
     await f.advance(1);f.assertOwned();
     assert.equal(f.prepared[0].usageLimitReached,true,'Companion learns which account hit the limit');
@@ -755,6 +755,52 @@ async function limitChecks() {
     f.fail(f.s.lastStartedTurnId);await f.advance(1000000);
     assert.equal(f.starts().length,MAX_CONTINUATIONS,'Consecutive limit failures stop automatic continuation');
     assert.equal(f.s.limitRetry,null);
+  }
+  // A pool can exhaust many accounts in a row: each replaced CLI restarts the stalled count, up to a hard cap.
+  for(const switches of [5,MAX_TOTAL+5]) {
+    const f=setup();
+    const replaceServer=()=>{const next=new EventEmitter();next.request=f.server.request;f.context.server=next;return next;};
+    for(let n=0;n<switches;n++) {
+      f.context.limitRecovery.completed(f.s,{method:'turn/completed',params:{turn:{id:'synthetic-limited-'+n,status:'failed',error:limitError}}});
+      if(!f.s.limitRetry)break;
+      assert.equal(f.s.limitRetry.attempt,n+1);
+      f.context.limitRecovery.cancel(f.s);replaceServer();
+    }
+    f.context.limitRecovery.completed(f.s,{method:'turn/completed',params:{turn:{id:'synthetic-limited-last',status:'failed',error:limitError}}});
+    assert.equal(!!f.s.limitRetry,switches<MAX_TOTAL,'Account changes continue only up to the total cap');
+  }
+  {
+    // A lost sign-in continues the same thread and is reported to recovery once, not as a quota hint.
+    const unauthorized={message:'Synthetic sign-in failure',codexErrorInfo:'unauthorized'}, untyped={message:'Synthetic transport failure',codexErrorInfo:'other'};
+    for(const [error,refuse] of [[unauthorized,false],[untyped,true]]) {
+      const f=setup(),hints=[];f.context.activeConnection.provider.recoversAuthorization=()=>true;
+      f.context.recoverConnection=async(_required,hint)=>{hints.push(hint.authorizationFailed);};
+      if(refuse)f.context.limitRecovery.authorizationRefused(f.server);
+      f.fail(undefined,error);
+      assert.equal(f.s.limitRetry.reason,'authorization');await f.advance(DELAY_MS);
+      assert.deepEqual(hints,[true]);assert.equal(f.prepared[0].usageLimitReached,undefined);
+      assert.deepEqual(f.starts()[0].params.input,[{type:'text',text:CONTINUE}]);
+      f.emit('turn/completed',f.s.lastStartedTurnId);await f.context.send(f.s,'Synthetic next input',[]);
+      assert.deepEqual(hints,[true,false],'The failure is reported once');
+    }
+    const plain=setup();plain.context.activeConnection.provider.recoversAuthorization=()=>true;
+    plain.fail(undefined,untyped);assert.equal(plain.timers.size,0,'An ordinary failure is never treated as a lost sign-in');
+    const unsupported=setup();unsupported.fail(undefined,unauthorized);assert.equal(unsupported.timers.size,0,'Providers opt in to sign-in recovery');
+  }
+  {
+    // An account that needs a new sign-in is replaced before anything is sent, within a bound.
+    const lost=()=>Object.assign(Error('Synthetic account needs sign-in'),{accountUnavailable:true});
+    for(const [failures,starts] of [[1,1],[50,0]]) {
+      const f=setup(),hints=[];let logins=0;
+      f.context.recoverConnection=async(_required,hint)=>{hints.push(hint.authorizationFailed);};
+      f.context.activeConnection.provider.authenticate=async()=>{if(logins++<failures)throw lost();};
+      const sending=f.context.send(f.s,'Synthetic manual input',[]);
+      if(starts)await sending;else await assert.rejects(sending,/needs sign-in/);
+      assert.equal(f.starts().length,starts);assert.equal(hints[0],false);assert(hints.slice(1).every(Boolean));assert.ok(logins<=6);
+    }
+    const f=setup();f.context.recoverConnection=async()=>{};let logins=0;
+    f.context.activeConnection.provider.authenticate=async()=>{logins++;throw Error('Synthetic other failure');};
+    await assert.rejects(f.context.send(f.s,'Synthetic manual input',[]),/other failure/);assert.equal(logins,1);
   }
   {
     const f=setup();f.fail();await f.advance(DELAY_MS);

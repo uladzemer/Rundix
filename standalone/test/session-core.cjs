@@ -105,6 +105,17 @@ async function main() {
     await assert.rejects(core.refreshAccount(), error => error.accountUnavailable === undefined);
     refuse = false;
     delete core.connections.assertCurrent;core.state.activeConnection = selected;
+    s.busy = true;
+    await assert.rejects(core.recoverAccount({}), error => error.retryable === true, 'A busy chat only postpones the recovery');
+    s.busy = false;
+    const { acquire } = core.store;
+    core.store.acquire = () => { throw Object.assign(Error('Synthetic disk failure'), { syscall: 'open' }); };
+    await assert.rejects(core.recoverAccount({}), error => error.retryable === undefined);core.store.acquire = acquire;
+    const { resolve } = core.connections, hints = [];
+    core.connections.resolve = async () => ({ ...selected, provider: { recoverConnection: async hint => { hints.push(hint.authorizationFailed); throw Error('Synthetic empty pool'); } } });
+    await assert.rejects(core.recoverAccount(), error => error.retryable === undefined && /empty pool/.test(error.message));
+    assert.deepEqual(hints, [true]);core.connections.resolve = resolve;
+    assert.equal(core.state.authBusy, false, 'The credential lease is released');
     assert.equal(core.mcpThreadConfig(s), null);
     s.mcpTask = true;assert.deepEqual(core.mcpThreadConfig(s), { features: { synthetic: true } });
     // Both hidden lifecycle branches still use the host's explicit visibility predicate.

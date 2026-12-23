@@ -1233,7 +1233,8 @@ function activate(context) {
     if(!selected)throw Error(locale.t('Неизвестный режим работы.'));
     if (s.id && !preflight.preparing(s.preflight)) {
       await connect();
-      if (!s.loaded) await resume(s, s.id);
+      // The model chosen in this chat may not have reached the thread yet.
+      if (!s.loaded) await resume(s, s.id, s.model ? {preserveSelection:true} : {});
       const { approvalPolicy, approvalsReviewer, sandboxPolicy } = modes.policy(
         id,
         s.cwd,

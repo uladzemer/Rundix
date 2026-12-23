@@ -23,6 +23,7 @@ function createMcpHost({core, storageRoot, settings=()=>undefined, trusted=()=>f
     create:saved=>ui.openChat ? ui.openChat(saved) : core.createSession({key:saved.key,saved}),
     hasChat:ui.hasChat || (()=>false), closeTab:ui.closeTab, closeSavedTab:ui.closeSavedTab,
     send:(...args)=>core.send(...args), resume:(...args)=>core.resume(...args),
+    recoverAccount:connection=>core.recoverAccount(connection),
     handle:(s,msg)=>{
       // Match editor handle(): session actions dismiss the previous error before dispatch.
       s.error=null;

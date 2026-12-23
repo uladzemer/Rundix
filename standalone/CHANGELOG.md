@@ -1,5 +1,9 @@
 # Changelog / История изменений
 
+## 0.4.36 — 2026-12-23
+
+- A window also replaces a rejected account when it restores the chat of a continued MCP task, and before it applies a mode change waiting for the next message. Previously these two steps failed before the account could be replaced.
+
 ## 0.4.35 — 2026-12-23
 
 - An account that Codex rejects right after signing in no longer breaks the connection. In service mode Rundix signs in again, so the connection extension can use another account; before, the first request or task after a service restart failed. A chat in the window asks the extension for another account before sending.

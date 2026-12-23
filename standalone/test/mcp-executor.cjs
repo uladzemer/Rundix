@@ -21,6 +21,24 @@ async function rotationCheckpointChecks(project) {
  assert.equal(s.draft,'','Accepted continuation is consumed even when the following checkpoint fails');
  assert.equal(acknowledged,1,'The composer receives confirmation before checkpoint failure');
 }
+// A chat restored after a window reload can meet a rejected account before send() runs.
+async function rejectedAccountChecks(project) {
+ const connection={id:'synthetic-pool',owner:'synthetic.owner',revision:'synthetic-revision'};
+ for(const [failures,busy,lostTwice] of [[1,false],[50,false],[1,true],[1,false,true]]) {
+  const s={key:'synthetic-rejected-session',id:'synthetic-rejected-chat',loaded:false,cwd:project,items:[],draft:''};
+  const task={taskId:'synthetic-rejected-task',sessionKey:s.key,projectDirectory:project,connection};
+  let resumes=0,recoveries=0,sends=0;
+  const adapter=executor({connections:{selection:()=>connection,resolve:async()=>({...connection,provider:{}})},
+   sessions:new Map([[s.key,s]]),store:{},save:async()=>{},alive:()=>true,pending:new Map(),
+   resume:async()=>{if(resumes++<failures)throw Object.assign(Error('Synthetic rejected account'),{accountUnavailable:true});s.loaded=true;},
+   recoverAccount:async required=>{assert.equal(required,connection);recoveries++;if(lostTwice && recoveries===1)throw Object.assign(Error('Synthetic next rejected account'),{accountUnavailable:true});if(busy)throw Object.assign(Error('Synthetic busy chat'),{retryable:true});},
+   send:async()=>{sends++;return {turnId:'synthetic-rejected-turn'};}});
+  const started=adapter.start(task,'Synthetic continuation');
+  if(failures===1 && !busy)await started;
+  else await assert.rejects(started,error=>error.notSent===true && (!!error.retryable)===busy);
+  assert.equal(recoveries,lostTwice?2:failures===1?1:5);assert.equal(sends,failures===1 && !busy?1:0);
+ }
+}
 async function hostSendChecks(project,store) {
  const turns=[],turnLeases=new Map();let complete=true,lostReply=false;
  const noop=async()=>{};
@@ -180,7 +198,8 @@ async function hostSendChecks(project,store) {
   assert.deepEqual(sendOptions.at(-1).modelSelection,{effort:'high'});
   task.model='synthetic-model';await adapter.start(task,'Synthetic model input');
   assert.deepEqual(sendOptions.at(-1).modelSelection,{model:'synthetic-model',effort:'high',fast:false});
-  await rotationCheckpointChecks(project);await hostSendChecks(project,store);
+  await rotationCheckpointChecks(project);
+  await rejectedAccountChecks(project);await hostSendChecks(project,store);
   selected={id:'local',revision:'synthetic-local'};assert.throws(()=>adapter.assertConnection());await assert.rejects(()=>adapter.cancel(task));
   selected={...task.connection,revision:'synthetic-new-revision'};await assert.rejects(()=>adapter.start(task,'Synthetic input'));
   reserve(store,project,'synthetic-task');

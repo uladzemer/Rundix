@@ -1,6 +1,13 @@
 // Host state is supplied explicitly; mutable values are read through deps.
 const timing = { accountWaitMs: 20000 };
 const MAX_ACCOUNT_RECOVERIES = 5;
+// A rejected account must not stop the send here: its own recovery comes next
+// and the mode, still pending, is applied after it. Returns whether that happened;
+// the provider may report the rejection only once.
+async function modeMeetsRejection(deps, s) {
+  try { await deps.applyPendingMode(s);return false; }
+  catch (error) { if (error?.accountUnavailable !== true || !deps.recoverConnection) throw error;return true; }
+}
 async function send(deps, s, text, attached=s.attachments, options={}) {
   deps.capacityRecovery?.beforeSend(s,options);
   deps.limitRecovery?.beforeSend(s,options);
@@ -55,10 +62,10 @@ async function send(deps, s, text, attached=s.attachments, options={}) {
     );
   await deps.syncExternal(s);
   await ensureDirectory(true);
-  await deps.applyPendingMode(s);
+  const accountRejected=options.accountRejected===true || await modeMeetsRejection(deps, s);
   // Nothing is sent before sign-in succeeds. A provider may report that its account
   // needs a new sign-in and choose another one, so a bounded number of retries is safe.
-  let authorizationFailed=deps.limitRecovery?.takeAuthorizationFailure?.(deps.activeConnection)===true;
+  let authorizationFailed=deps.limitRecovery?.takeAuthorizationFailure?.(deps.activeConnection)===true || accountRejected;
   let initializedHere, accountChanged;
   for(let recovery=0;;recovery++) {
     const accountRevisionBeforeConnect=deps.accountReadRevision;
@@ -77,6 +84,7 @@ async function send(deps, s, text, attached=s.attachments, options={}) {
       authorizationFailed=true;
     }
   }
+  await deps.applyPendingMode(s);
   if (!deps.account) throw Error(deps.locale.t("Войдите в Codex через /account."));
   await Promise.all([
     initializedHere && deps.limits.updatedAt && !deps.limits.error ? (deps.limitsRequest || Promise.resolve()) : deps.refreshLimits(),
@@ -409,8 +417,8 @@ async function drainFollowUps(deps, s,{manual=false}={}){
     const item=s.followUps[0];s.followUpSending=true;deps.publish(s);
     try{
       if(item.deliveryUncertain)throw Error(deps.locale.t('Доставка сообщения не подтверждена. Проверьте чат перед повторной отправкой.'));
-      await deps.applyPendingMode(s);
-      const result=await deps.send(s,item.text,item.attachments,{modelSelection:item.modelSelection});
+      const accountRejected=await modeMeetsRejection(deps, s);
+      const result=await deps.send(s,item.text,item.attachments,{modelSelection:item.modelSelection,...(accountRejected?{accountRejected}:{})});
       if(result?.waitUntil)throw Error(deps.locale.t('Очередь ожидает сброса лимитов. Повторите отправку позже.'));
       // Enqueue may be persisting a snapshot containing this in-flight item.
       await s.queueEnqueue;

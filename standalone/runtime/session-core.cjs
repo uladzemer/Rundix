@@ -189,6 +189,17 @@ function createSessionCore(host) {
       broadcast();
     }
   }
+  // For work that needs a connection before send() and its own recovery run.
+  async function recoverAccount(requiredConnection) {
+    let started = false;
+    try {
+      await withLocalSignIn(() => { started = true; return deps.recoverConnection(requiredConnection, { authorizationFailed: true }); });
+    } catch (error) {
+      // Another chat or window is still busy; nothing was tried yet.
+      if (!started && !error?.syscall) error.retryable = true;
+      throw error;
+    }
+  }
   function refreshAccountStatus() {
     if (state.authBusy) return Promise.reject(Error('Wait for the connection change to finish.'));
     if (state.accountStatusRequest) return state.accountStatusRequest;
@@ -293,7 +304,7 @@ function createSessionCore(host) {
   }
   return {
     state, sessions, pendingRequests, threadReleases, turnLeases, store, library, connections, pendingLogin,
-    ...operations, capacityRecovery:deps.capacityRecovery, createSession, browserSignInMessage, providerClient, refreshAccount, withLocalSignIn,
+    ...operations, capacityRecovery:deps.capacityRecovery, createSession, browserSignInMessage, providerClient, refreshAccount, recoverAccount, withLocalSignIn,
     refreshAccountStatus, stopAccountServer, resetConnection, refreshLimits, updateDraftModel, refreshCatalog, preparationConfig,
   };
 }

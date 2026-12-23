@@ -23,6 +23,7 @@ function report(session, task) {
       ...(session.cursor?['Transcript evidence is incomplete: older session items were not loaded; commands and file changes may be missing.']:[])],source:'transcript_evidence'};
 }
 // MCP chats may start in these modes; plan mode needs an interactive discussion and is never used.
+const MAX_ACCOUNT_RECOVERIES=5;
 const taskModes={manual:'read',workspace:'workspace',auto:'workspace',full:'full'};
 // VS Code uses the panel title both for the tab label and its hover, so the title carries the
 // substance of the task; the label itself is kept narrow by fixed tab sizing (see docs/mcp.md).
@@ -33,7 +34,7 @@ function taskTitle(description) {
   const points=Array.from(line), short=points.length>TITLE_POINTS?points.slice(0,TITLE_POINTS-1).join('').trimEnd()+'…':line;
   return short?'MCP · '+short:'MCP task';
 }
-function executor({connections,sessions,store,create,send,resume,handle,pending,save,alive,client=()=>null,releases=new Map(),closeTab=async()=>{},closeSavedTab=async()=>false,models=async()=>[],modelDefaults,reloadWindow,accessMode=()=>'workspace',retainTurn=()=>{},sent=()=>{},hasChat=s=>!!s.panel}) {
+function executor({connections,sessions,store,create,send,resume,recoverAccount,handle,pending,save,alive,client=()=>null,releases=new Map(),closeTab=async()=>{},closeSavedTab=async()=>false,models=async()=>[],modelDefaults,reloadWindow,accessMode=()=>'workspace',retainTurn=()=>{},sent=()=>{},hasChat=s=>!!s.panel}) {
   const turnOptions=task=>({includeIde:false,taskId:task.taskId,projectDirectory:task.projectDirectory,requiredConnection:task.connection,outputSchema:reportSchema,
     ...(task.modelDefaults?{mcpModelDefaults:task.modelDefaults}:{}),
     ...(task.model?{modelSelection:{model:task.model,effort:task.effort,fast:false}}:task.effort?{modelSelection:{effort:task.effort}}:{})});
@@ -119,7 +120,15 @@ function executor({connections,sessions,store,create,send,resume,handle,pending,
       const s=session(task);
       if(canonical(s.cwd)!==task.projectDirectory)throw Error('Chat project directory changed.');
       if(s.id && !s.loaded){
-        await resume(s,s.id);
+        // Restoring the chat sends nothing, so a rejected account may be replaced first.
+        for(let recovery=0;;recovery++) {
+          try {
+            if(recovery){await recoverAccount(task.connection);adapter.assertConnection(task);}
+            await resume(s,s.id);break;
+          } catch(error) {
+            if(error?.accountUnavailable!==true || !recoverAccount || recovery>=MAX_ACCOUNT_RECOVERIES || task.cancelRequested)throw error;
+          }
+        }
         // A service resume drops a never-run thread without a rollout; send() starts a fresh one.
         if(!s.id)task.chatId=null;
       }

@@ -804,6 +804,30 @@ async function limitChecks() {
     late.context.refreshAccount=async()=>{if(reads++<1)throw lost();return false;};
     await late.context.send(late.s,'Synthetic manual input',[]);
     assert.equal(late.starts().length,1);assert.deepEqual(lateHints,[false,true]);assert.equal(reads,2);
+    // A pending mode change needs the connection too: it waits for the replacement account.
+    const mode=setup(),order=[];let modeLogins=0;
+    mode.context.recoverConnection=async(_required,hint)=>{order.push(hint.authorizationFailed?'replaced':'checked');};
+    mode.context.connect=async()=>{if(modeLogins++<1)throw lost();order.push('connected');};
+    let pendingMode=true;
+    mode.context.applyPendingMode=async()=>{if(!pendingMode)return;await mode.context.connect();pendingMode=false;order.push('mode');};
+    await mode.context.send(mode.s,'Synthetic manual input',[]);
+    assert.deepEqual(order,['replaced','connected','connected','mode'],'The first recovery already knows about the rejection');assert.equal(mode.starts().length,1);
+    // A queued message meets the rejection before send(): one recovery with the hint, no second try on the same account.
+    const queued=setup(),queuedOrder=[];let queuedMode=true;
+    queued.context.recoverConnection=async(_required,hint)=>{queuedOrder.push(hint.authorizationFailed);};
+    queued.context.applyPendingMode=async()=>{if(!queuedMode)return;if(!queuedOrder.length){queuedOrder.push('rejected');throw lost();}queuedMode=false;queuedOrder.push('mode');};
+    queued.s.followUps=[{id:'synthetic-follow-up',text:'Synthetic follow-up',attachments:[]}];
+    await queued.context.drainFollowUps(queued.s);
+    assert.deepEqual(queuedOrder,['rejected',true,'mode']);assert.equal(queued.starts().length,1);assert.equal(queued.s.followUps.length,0);
+    // Without a rejection the mode still comes first, and its other failures stop the send.
+    const ordinary=setup(),steps=[];
+    ordinary.context.recoverConnection=async()=>{steps.push('checked');};
+    ordinary.context.applyPendingMode=async()=>{steps.push('mode');};
+    await ordinary.context.send(ordinary.s,'Synthetic manual input',[]);
+    assert.deepEqual(steps.slice(0,2),['mode','checked']);
+    const broken=setup();broken.context.recoverConnection=async()=>{};
+    broken.context.applyPendingMode=async()=>{throw Error('Synthetic mode failure');};
+    await assert.rejects(broken.context.send(broken.s,'Synthetic manual input',[]),/mode failure/);assert.equal(broken.starts().length,0);
     const f=setup();f.context.recoverConnection=async()=>{};let logins=0;
     f.context.activeConnection.provider.authenticate=async()=>{logins++;throw Error('Synthetic other failure');};
     await assert.rejects(f.context.send(f.s,'Synthetic manual input',[]),/other failure/);assert.equal(logins,1);

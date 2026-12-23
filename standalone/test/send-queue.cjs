@@ -798,6 +798,12 @@ async function limitChecks() {
       if(starts)await sending;else await assert.rejects(sending,/needs sign-in/);
       assert.equal(f.starts().length,starts);assert.equal(hints[0],false);assert(hints.slice(1).every(Boolean));assert.ok(logins<=6);
     }
+    // Codex can reject the account only on its first read after a successful sign-in.
+    const late=setup(),lateHints=[];let reads=0;
+    late.context.recoverConnection=async(_required,hint)=>{lateHints.push(hint.authorizationFailed);};
+    late.context.refreshAccount=async()=>{if(reads++<1)throw lost();return false;};
+    await late.context.send(late.s,'Synthetic manual input',[]);
+    assert.equal(late.starts().length,1);assert.deepEqual(lateHints,[false,true]);assert.equal(reads,2);
     const f=setup();f.context.recoverConnection=async()=>{};let logins=0;
     f.context.activeConnection.provider.authenticate=async()=>{logins++;throw Error('Synthetic other failure');};
     await assert.rejects(f.context.send(f.s,'Synthetic manual input',[]),/other failure/);assert.equal(logins,1);

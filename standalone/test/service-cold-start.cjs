@@ -49,6 +49,35 @@ async function settlingSignIn(failures,refusal) {
     if(failures<3)assert.equal(data.children.length,2,'Repeating the read keeps the same CLI');
   }finally{await host?.dispose({force:true});await data.close();fs.rmSync(root,{recursive:true,force:true});}
 }
+// Codex rejects the selected account on its first read of a new connection.
+async function rejectedAccount(rejections, recovers) {
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rundix-rejected-synthetic-')),remaining=path.join(root,'synthetic-rejections');
+  fs.writeFileSync(remaining,'0');
+  const data=fixture(root,{cliEnv:{RUNDIX_SYNTHETIC_REJECTED_ACCOUNTS:remaining}});let host;
+  try {
+    host=await createHeadlessHost({root,generation:'synthetic-rejected',...data.hostOptions});
+    await host.core.connect();
+    await host.provider.configureByClient({clientId:'synthetic',operationId:'synthetic-refuse',expectedSelectionRevision:1,action:'synthetic',payload:{scenario:'refresh-refuse-AUTH_REQUIRED'}});
+    const logins=(await host.provider.status()).counts.authenticate;
+    host.core.stopAccountServer();fs.writeFileSync(remaining,String(rejections));
+    if(recovers){
+      // The whole first task: signing in again must not lose or repeat its input.
+      const project=path.join(root,'synthetic-project');fs.mkdirSync(project);
+      const task=await host.mcp.tasks.call('submit_task',{requestId:'synthetic-rejected',description:'Synthetic task',acceptanceCriteria:'Synthetic success',projectDirectory:project});
+      const done=await host.mcp.tasks.call('wait_task',{taskId:task.taskId,waitSeconds:20});
+      assert.equal(done.state,'completed','A rejected account cannot fail the first task');
+      assert.equal((await host.provider.status()).counts.authenticate,logins+rejections,'Each rejected account is followed by a new sign-in');
+      // An open connection: overlapping reads share one new sign-in.
+      fs.writeFileSync(remaining,'1');
+      await Promise.all([host.core.refreshAccount(),host.core.refreshAccount()]);
+      assert.equal((await host.provider.status()).counts.authenticate,logins+rejections+1);
+      assert(host.provider.cli.authenticated);
+    }else{
+      await assert.rejects(host.core.connect());
+      assert.equal((await host.provider.status()).counts.authenticate,logins+5,'A series of rejected accounts is bounded');
+    }
+  }finally{await host?.dispose({force:true});await data.close();fs.rmSync(root,{recursive:true,force:true});}
+}
 async function boundedFailure(code,{recover=false,expire=false,hang=false}={}){
   const {MAX_ATTEMPTS,BUDGET_MS,progress}=require('../runtime/service-readiness.cjs');
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'rundix-budget-synthetic-'));
@@ -145,6 +174,7 @@ async function cancelAfterDeadline(){
   for(const code of ['AUTH_REQUIRED','AUTH_REVOKED','PROVIDER_CONFIG_INVALID','STORE_UNAVAILABLE'])
     assert(!startupFailure(Object.assign(Error('Synthetic access refusal'),{code}),'authentication').retryable);
   await scenario(1);await scenario(2);await scenario(1,true);
+  await Promise.all([rejectedAccount(1,true),rejectedAccount(3,true),rejectedAccount(50,false)]);
   await Promise.all([settlingSignIn(2),settlingSignIn(4),settlingSignIn(4,'Synthetic unauthorized (401)')]);
   await boundedFailure('PROVIDER_UNAVAILABLE');
   await boundedFailure('BUSY_ACTIVE',{recover:true});

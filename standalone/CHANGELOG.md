@@ -1,5 +1,10 @@
 # Changelog / История изменений
 
+## 0.4.35 — 2026-12-23
+
+- An account that Codex rejects right after signing in no longer breaks the connection. In service mode Rundix signs in again, so the connection extension can use another account; before, the first request or task after a service restart failed. A chat in the window asks the extension for another account before sending.
+- The bounded service diagnostics record rejected sign-ins, without message text.
+
 ## 0.4.34 — 2026-12-23
 
 - The first request after a sign-in or a service restart no longer fails while Codex is still settling. Codex can answer an account or limit check with a temporary error that only asks to repeat it; Rundix now repeats it instead of closing the connection, and a queued task retries its start.

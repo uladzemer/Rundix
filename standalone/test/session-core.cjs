@@ -17,7 +17,7 @@ async function main() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rundix-core-synthetic-'));
   const values = new Map(), visible = new Set(), events = [];
   const noop = () => {};
-  let core, accountFailures = 0;
+  let core, accountFailures = 0, refuse = false;
   class SyntheticTransport extends AppServer {
     constructor(options) {
       super({ ...options, spawnProcess: (_executable, _args, options) =>
@@ -26,6 +26,12 @@ async function main() {
     request(method, ...args) {
       if (accountFailures > 0 && method === 'account/read') {
         accountFailures--;
+        if (refuse) {
+          this.emit('request', { id: 'synthetic-refresh', method: refuse });
+          return new Promise(resolve => setImmediate(resolve)).then(() => {
+            throw Object.assign(Error('Synthetic unauthorized (401)'), { rpcCode: -32603 });
+          });
+        }
         return Promise.reject(Object.assign(Error('Synthetic: account changed'), { rpcCode: -32603 }));
       }
       if (method === 'account/read') return Promise.resolve({ account: null });
@@ -76,6 +82,29 @@ async function main() {
     const overtaken = core.refreshAccount(), newer = core.refreshAccount();
     await newer;assert.equal(await overtaken, false, 'A newer read replaces a failed one without an error');
     assert.equal(core.state.server, client);assert.equal(core.state.accountReadRevision, 2);
+    // A refused renewal behind a failed read asks a capable provider for another account.
+    const selected = core.state.activeConnection, renewal = 'account/chatgptAuthTokens/refresh';refuse = renewal;
+    const provider = recovers => ({ recoversAuthorization: () => recovers, requestMethods: [renewal, 'synthetic/other'],
+      handleRequest: async (scoped, request) => scoped.respond(request.id, null, { code: -32001, message: 'Synthetic refusal' }) });
+    for (const recovers of [true, false]) {
+      core.state.activeConnection = { ...selected, provider: provider(recovers) };
+      core.connections.assertCurrent = () => {};accountFailures = 1;
+      await assert.rejects(core.refreshAccount(), error => (error.accountUnavailable === true) === recovers);
+    }
+    // A refused read overtaken by another one reports the outcome of the newer read.
+    core.state.activeConnection = { ...selected, provider: provider(true) };accountFailures = 2;
+    const lost = await Promise.allSettled([core.refreshAccount(), core.refreshAccount()]);
+    assert.deepEqual(lost.map(item => item.reason?.accountUnavailable), [true, true]);
+    const { request } = client, queued = Object.assign(Error('Synthetic queued task'), { retryable: true });let reads = 0;
+    client.request = () => Promise.reject(reads++ ? Error('Synthetic background read') : queued);
+    const overlapped = await Promise.allSettled([core.refreshAccount(), core.refreshAccount()]);
+    assert.equal(overlapped[0].reason, queued, 'A task keeps its own permission to be queued again');
+    client.request = request;
+    // Another refused provider request, or a refusal before this read, does not blame the account.
+    refuse = 'synthetic/other';accountFailures = 1;
+    await assert.rejects(core.refreshAccount(), error => error.accountUnavailable === undefined);
+    refuse = false;
+    delete core.connections.assertCurrent;core.state.activeConnection = selected;
     assert.equal(core.mcpThreadConfig(s), null);
     s.mcpTask = true;assert.deepEqual(core.mcpThreadConfig(s), { features: { synthetic: true } });
     // Both hidden lifecycle branches still use the host's explicit visibility predicate.

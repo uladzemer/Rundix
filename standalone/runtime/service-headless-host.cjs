@@ -19,6 +19,8 @@ const inputRecovery = require('./mcp-input-recovery.cjs');
 const retryableReads = new Set(['account/read', 'account/rateLimits/read', 'config/read', 'model/list',
   'thread/read', 'thread/resume', 'thread/turns/list', 'thread/items/list']);
 const {boundedLogger} = require('./service-diagnostics.cjs');
+// Several accounts in a row can be rejected; a pause ends one series of attempts.
+const MAX_REFUSED_SIGN_INS = 5, REFUSED_SIGN_INS_MS = 60000;
 function providerWait(outcome) {
   if (outcome.kind === 'waitUntil') return {waitId:outcome.waitId, resetAt:outcome.resetAt, reason:outcome.reason};
   const reason = {LIMITS_UNKNOWN:'limits_unknown', RESET_UNKNOWN:'reset_unknown', BUSY_ACTIVE:'active_turns'}[outcome.code];
@@ -144,8 +146,17 @@ async function createHeadlessHost({root, generation, providerOptions = {}, resol
       on('protocolError', message => this.emit('protocolError', message));
       try {return await ready(()=>provider.startCli(cli));}catch(error){throw startupFailure(error,'cli');}
     }
-    async request(method, params = {}, timeoutMs) {
-      const cli=this.cli;
+    // The count belongs to the connection: a new sign-in also triggers background
+    // account reads, which must not start a series of their own.
+    mayReplaceSignIn(refusal) {
+      if (!this.refusals || Date.now()-this.refusals.at>REFUSED_SIGN_INS_MS) this.refusals={count:0,at:0,last:null};
+      if (this.refusals.last===refusal) return true;
+      if (this.refusals.count>=MAX_REFUSED_SIGN_INS) return false;
+      this.refusals={count:this.refusals.count+1,at:Date.now(),last:refusal};
+      return true;
+    }
+    async request(method, params = {}, timeoutMs = 30000, deadline = Date.now()+timeoutMs) {
+      const cli=this.cli, refusedBefore=cli?.refusedSignIn;
       if (!cli || disposed) {
         const error=actionRequired('PROVIDER_UNAVAILABLE');
         throw !disposed && isReadinessActive() ? startupFailure(error,'cli') : error;
@@ -163,11 +174,26 @@ async function createHeadlessHost({root, generation, providerOptions = {}, resol
             assertCurrent();
             return cli.request(method, params, timeoutMs);
           });
+          if(method==='account/read')this.refusals=null;
           if(method==='thread/start' && result?.thread?.id)threadStarts.set(result.thread.id,params);
           return result;
         }
         catch(error) {
           logger({code:error?.reason==='connection_changed'?'cli_read_binding_changed':'cli_read_failed',method,providerCode:error?.code});
+          // The account that just signed in can already be rejected by Codex. The provider
+          // then refused its renewal and knows it; signing in again selects another account.
+          const refusal=cli.refusedSignIn;
+          if (method==='account/read' && error?.code==='rejected' && refusal?.appServerGeneration===generation &&
+            (refusal!==refusedBefore || !cli.authenticated) && current() && cli.ready) {
+            if (!provider.activeTurns && deadline>Date.now() && this.mayReplaceSignIn(refusal)) {
+              logger({code:'cli_sign_in_refused'});
+              // Signing in has its own limit: abandoning it midway would leave its outcome unknown.
+              await authenticateProvider();
+              if (deadline>Date.now()) return this.request(method,params,deadline-Date.now(),deadline);
+            }
+            // Another task still runs, or time is up: nothing was sent, so this one can wait.
+            if (isReadinessActive()) throw startupFailure(error,'cli');
+          }
           // A temporary account read failure that outlasts its own retries sent nothing either.
           if (!disposed && isReadinessActive() && method==='account/read' && error?.temporary)throw startupFailure(error,'cli');
           // A read can lose its CLI after successful authentication. Only task

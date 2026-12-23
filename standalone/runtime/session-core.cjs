@@ -118,23 +118,35 @@ function createSessionCore(host) {
         respond(...args) {
           assertOwner();
           // A refused renewal can end the running turns with an untyped error.
-          if (args[2]) deps.limitRecovery?.authorizationRefused(client);
+          deps.limitRecovery?.renewalAnswered(client, args[0], !!args[2]);
           return client.respond(...args);
         },
       });
     }
     return providerClients.get(client);
   }
-  async function refreshAccount() {
+  let newestRead = null;
+  function refreshAccount() { return newestRead = readAccount(); }
+  async function readAccount() {
     const client = state.server, requestEpoch = ++state.accountRequestEpoch;
     const previous = identity(state.account);
+    const connection = state.activeConnection, refusedBefore = deps.limitRecovery.refusal(client);
     let result;
     try {
       result = await requestRead((...args) => client.request(...args), "account/read", { refreshToken: false },
         {current:() => client === state.server && requestEpoch === state.accountRequestEpoch});
     } catch (error) {
       // A newer read of the same connection owns the answer now.
-      if (client === state.server && requestEpoch !== state.accountRequestEpoch) return false;
+      if (client === state.server && requestEpoch !== state.accountRequestEpoch) {
+        // Only this caller's own error knows that its task may safely be queued again.
+        return newestRead.catch(newer => { throw error?.retryable ? error : newer; });
+      }
+      // The account itself was rejected and its renewal refused: before anything is
+      // sent, a provider that can choose another account is asked to do so.
+      const refusal = deps.limitRecovery.refusal(client);
+      if (!deps.serviceMode && client === state.server && refusal && refusal !== refusedBefore && Number.isFinite(error?.rpcCode)) {
+        try { if (connection?.provider?.recoversAuthorization?.() === true) error.accountUnavailable = true; } catch {}
+      }
       throw error;
     }
     if (client !== state.server || requestEpoch !== state.accountRequestEpoch) return false;

@@ -43,6 +43,7 @@ class ServiceAppServer extends EventEmitter {
   #claimedRequests = new Set();
   #confirmedAccountId = null;
   #turnAuthorizer = null;
+  #refusedSignIn = null;
   constructor({authority, executable, cwd, env = process.env, spawnProcess, configArgs = []} = {}) {
     super();
     if (!authority || !safeRevision(authority.configRevision) ||
@@ -71,6 +72,8 @@ class ServiceAppServer extends EventEmitter {
   get needsRestart() { return !this.#ready || this.#authUncertain; }
   // A refused renewal keeps the process and its revision but ends the sign-in.
   get needsAuthentication() { return this.needsRestart || !this.#authenticated; }
+  // A new object for every refused renewal, with the binding it ended.
+  get refusedSignIn() { return this.#refusedSignIn; }
   get replacedGeneration() { return this.#replacedGeneration; }
   get authenticated() { return this.#authenticated; }
   get busy() { return !!(this.#cli?.pending.size || this.#requests.size || this.#auth?.active); }
@@ -290,6 +293,7 @@ class ServiceAppServer extends EventEmitter {
         !sameFence(fence, this.fence)) throw unavailable('connection_changed');
     const numeric = {AUTH_REQUIRED:-32001, AUTH_REVOKED:-32002, PROVIDER_PROCESS_UNCERTAIN:-32003}[code] || -32000;
     this.#requests.delete(String(id)); this.#claimedRequests.delete(String(id));
+    this.#refusedSignIn = this.binding;
     // Consume before sending. A lost error ACK never permits refresh replay.
     this.invalidateProvider();
     return this.#cli.respond(id, null, {code:numeric, message:'Provider access is unavailable. Open connection settings and reconnect.', data:{code}});

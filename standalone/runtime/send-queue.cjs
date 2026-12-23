@@ -56,26 +56,27 @@ async function send(deps, s, text, attached=s.attachments, options={}) {
   await deps.syncExternal(s);
   await ensureDirectory(true);
   await deps.applyPendingMode(s);
-  const accountRevisionBeforeConnect=deps.accountReadRevision;
   // Nothing is sent before sign-in succeeds. A provider may report that its account
   // needs a new sign-in and choose another one, so a bounded number of retries is safe.
   let authorizationFailed=deps.limitRecovery?.takeAuthorizationFailure?.(deps.activeConnection)===true;
+  let initializedHere, accountChanged;
   for(let recovery=0;;recovery++) {
+    const accountRevisionBeforeConnect=deps.accountReadRevision;
     try {
       await deps.recoverConnection?.(options.requiredConnection,{authorizationFailed});
       await deps.connect();
       if(options.requiredConnection && (deps.activeConnection?.id!==options.requiredConnection.id || deps.activeConnection?.revision!==options.requiredConnection.revision || !deps.activeConnection?.provider))throw Error('MCP task connection changed.');
       deps.connections.assertCurrent(deps.activeConnection);
       if (deps.activeConnection.provider) await deps.activeConnection.provider.authenticate(deps.providerClient(deps.server, deps.activeConnection));
+      // A cold connection already read the account and loaded its model catalog.
+      initializedHere=deps.accountReadRevision!==accountRevisionBeforeConnect;
+      accountChanged=initializedHere ? false : await deps.refreshAccount();
       break;
     } catch(error) {
       if(error?.accountUnavailable!==true || !deps.recoverConnection || recovery>=MAX_ACCOUNT_RECOVERIES)throw error;
       authorizationFailed=true;
     }
   }
-  // A cold connection already read the account and loaded its model catalog.
-  const initializedHere=deps.accountReadRevision!==accountRevisionBeforeConnect;
-  const accountChanged=initializedHere ? false : await deps.refreshAccount();
   if (!deps.account) throw Error(deps.locale.t("Войдите в Codex через /account."));
   await Promise.all([
     initializedHere && deps.limits.updatedAt && !deps.limits.error ? (deps.limitsRequest || Promise.resolve()) : deps.refreshLimits(),

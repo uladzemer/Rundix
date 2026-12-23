@@ -101,7 +101,8 @@ async function connect(deps) {
           })
           .catch((error) => {
             const active = deps.target();
-            if (active) {
+            // A send in progress asks the provider for another account itself.
+            if (active && !(error?.accountUnavailable === true && active.sendingTask)) {
               active.error = error.message;
               deps.publish(active);
             }
@@ -119,12 +120,13 @@ async function connect(deps) {
       const provider = deps.activeConnection?.provider;
       if (provider?.requestMethods?.includes(request.method)) {
         const owner = deps.activeConnection, client = deps.server;
+        if (request.method === 'account/chatgptAuthTokens/refresh') deps.limitRecovery?.renewalRequested(client, request.id);
         void Promise.resolve().then(() => {
           deps.connections.assertCurrent(owner);
           return provider.handleRequest(deps.providerClient(client, owner), request);
         }).catch(() => {
           if (deps.server !== client) return;
-          deps.limitRecovery?.authorizationRefused(client);
+          deps.limitRecovery?.renewalAnswered(client, request.id, true);
           client.respond(request.id, null, {code:-32000,message:'Connection authorization is unavailable. Retry after reconnecting.'});
         });
         return;

@@ -6,7 +6,7 @@ function boundedLogger(root) {
   const directory = path.join(root, 'diagnostics'); fs.mkdirSync(directory, {recursive:true, mode:0o700});
   const file = index => path.join(directory, 'service-' + index + '.log');
   const codes = new Set(['host_error', 'cli_stopped', 'service_started', 'service_stopped', 'idle_exit_failed', 'provider_unavailable','archive_record_corrupt','archive_record_unavailable','archive_index_corrupt','archive_index_unavailable',
-    'provider_auth_started','provider_auth_ready','provider_auth_failed','cli_read_binding_changed','cli_read_failed','cli_read_retried','cli_refresh_declined',
+    'provider_auth_started','provider_auth_ready','provider_auth_failed','cli_read_binding_changed','cli_read_failed','cli_read_retried','cli_refresh_declined','cli_sign_in_refused',
     'cli_child_exited','cli_exit_active_turn','cli_exit_idle','cli_restart_started','cli_restart_ready','cli_restart_failed',
     'cli_restart_refused','cli_login_quarantine_entered','cli_login_quarantine_cleared',
     'provider_admission_ready','provider_admission_failed','provider_admission_auth_required','provider_account_refresh_deferred',

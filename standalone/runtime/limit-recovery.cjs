@@ -10,7 +10,7 @@ function createLimitRecovery(deps) {
   // The account whose turn ended by limit, reported once to the next preparation.
   let evidence=null;
   // The CLI whose sign-in renewal was refused, and the account a turn lost its sign-in on.
-  let refused=null, authorization=null;
+  let refused=null, renewals=new WeakMap(), authorization=null;
   const connectionId=()=>deps.activeConnection?.id || null, now=()=>(deps.Date || Date).now();
   function cancel(s) {
     const row=records.get(s);
@@ -56,6 +56,16 @@ function createLimitRecovery(deps) {
     return !!value && value.server===deps.server && value.connection===(connection?.id || null) && now()-value.at<EVIDENCE_MS;
   }
   function authorizationRefused(server) { refused={server,at:now()}; }
+  // Only a refused credential renewal proves a lost sign-in; providers also answer other requests.
+  function renewalRequested(server,id) {
+    if(!renewals.has(server))renewals.set(server,new Set());
+    renewals.get(server).add(id);
+  }
+  function renewalAnswered(server,id,refusal) {
+    if(renewals.get(server)?.delete(id) && refusal)authorizationRefused(server);
+  }
+  // A new object for every refusal, so a caller can tell one that came during its own request.
+  function refusal(server) { return refused?.server===server ? refused : null; }
   function lostAuthorization(s,error) {
     if(authorizationFailure(error))return true;
     return !!refused && refused.server===deps.server && refused.at>=(s.turnStartedAt || 0) && now()-refused.at<EVIDENCE_MS;
@@ -148,6 +158,6 @@ function createLimitRecovery(deps) {
     row.timer?.unref?.();
   }
   function stop(s) { cancel(s);deps.publish(s); }
-  return {beforeSend,completed,takeEvidence,takeAuthorizationFailure,authorizationRefused,cancel:stop};
+  return {beforeSend,completed,takeEvidence,takeAuthorizationFailure,authorizationRefused,renewalRequested,renewalAnswered,refusal,cancel:stop};
 }
 module.exports={createLimitRecovery,DELAY_MS,MAX_CONTINUATIONS,MAX_TOTAL};

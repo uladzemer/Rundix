@@ -22,6 +22,7 @@ function readThread(id){
     threads.set(id,thread);persist(thread);return thread;
   }catch{}
 }
+let heldRead = null;
 const output = message => process.stdout.write(JSON.stringify(message) + '\n');
 const pendingQuestions=new Map();
 function complete(thread,turn){
@@ -38,6 +39,8 @@ readline.createInterface({input:process.stdin}).on('line', line => {
   }
   if (message.id === 'synthetic-refresh-request' && !message.method) {
     if (!message.error) throw Error('Synthetic refresh expected refusal');
+    if (heldRead) output({id:heldRead, error:{code:-32603, message:'Synthetic workspace discovery unauthorized (401)'}});
+    heldRead = null;
     return;
   }
   if (!message.method || message.id === undefined) return;
@@ -67,6 +70,13 @@ readline.createInterface({input:process.stdin}).on('line', line => {
   }
   if (heldLogin && fs.readFileSync(loginGate,'utf8')==='release') {
     output(heldLogin);heldLogin=null;
+  }
+  // An account whose token is rejected: Codex asks for a renewal before it answers.
+  const rejected = message.method === 'account/read' && process.env.RUNDIX_SYNTHETIC_REJECTED_ACCOUNTS;
+  if (rejected && Number(fs.readFileSync(rejected,'utf8')) > 0) {
+    fs.writeFileSync(rejected,String(Number(fs.readFileSync(rejected,'utf8')) - 1));
+    heldRead = message.id;
+    output({id:'synthetic-refresh-request', method:'account/chatgptAuthTokens/refresh', params:{reason:'unauthorized'}}); return;
   }
   // The remaining failures live in a file, so they also cover a replacement CLI.
   const failures = message.method === 'account/read' && process.env.RUNDIX_SYNTHETIC_ACCOUNT_FAILURES;

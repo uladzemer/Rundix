@@ -3,6 +3,11 @@
 const readline = require('node:readline');
 const methods = [];
 const refreshReplies = [];
+// A descendant that inherits stdio and outlives this process, like a dev server.
+if (process.env.RUNDIX_SYNTHETIC_DESCENDANT) {
+  const held = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(()=>{},20000)'], {stdio:'inherit', detached:true, windowsHide:true});
+  held.unref(); require('node:fs').appendFileSync(process.env.RUNDIX_SYNTHETIC_DESCENDANT, held.pid + ' ');
+}
 const output = value => process.stdout.write(JSON.stringify(value) + '\n');
 readline.createInterface({input:process.stdin}).on('line', line => {
   const message = JSON.parse(line);

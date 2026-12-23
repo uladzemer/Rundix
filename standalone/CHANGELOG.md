@@ -1,5 +1,9 @@
 # Changelog / История изменений
 
+## 0.4.33 — 2026-12-23
+
+- Service mode: a command started by Codex that keeps running after it, such as a dev server, no longer blocks the next Codex start or the service update. Previously tasks then stopped with "Open companion connection settings and reconnect" until the service was restarted.
+
 ## 0.4.32 — 2026-12-23
 
 - Service mode: a failed connection check no longer leaves tasks stuck with "Open companion connection settings and reconnect" until the service restarts. Rundix now withdraws the sign-in it stopped trusting, so the connection extension signs in again and waiting tasks continue.

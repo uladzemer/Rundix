@@ -55,6 +55,12 @@ class ServiceAppServer extends EventEmitter {
     this.#options = {executable, cwd, env:environment(env), spawnProcess:(...args) => {
       const child = (spawnProcess || spawn)(...args);
       const binding=this.binding;
+      // A command started by the CLI can inherit its pipes and outlive it, so
+      // close would never follow exit. Let final messages drain, then close them.
+      child.once('exit', () => {
+        const drain = setTimeout(() => {for (const stream of [child.stdin, child.stdout, child.stderr]) stream?.destroy();}, 1000);
+        child.once('close', () => clearTimeout(drain));
+      });
       this.#exit = new Promise(resolve => child.once('close', (exitCode, signal) => {
         resolve();
         this.emit('exited', {binding, exitCode, signal});

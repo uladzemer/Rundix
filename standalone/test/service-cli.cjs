@@ -33,6 +33,21 @@ async function main() {
       await assert.rejects(cli.request(method, {threadId:'synthetic-thread'}), {code:'connection_unavailable', reason:'action_required'});
   };
   try {
+    const descendants = path.join(root, 'synthetic-descendants');
+    let direct;
+    const holding = new ServiceAppServer({...options, spawnProcess:(_executable, _argv, opts) => {
+      direct = spawn(process.execPath, [path.join(__dirname, 'fake-service-cli.cjs')], {...opts, env:{...opts.env, RUNDIX_SYNTHETIC_DESCENDANT:descendants}});
+      return direct;
+    }});
+    try {
+      await holding.start(); await holding.stop();
+      await holding.start(); assert(holding.ready, 'A descendant holding stdio cannot block the next CLI');
+      const crashed = once(holding, 'disconnected'); direct.kill();
+      await Promise.race([crashed, delay(5000).then(() => {throw Error('Crash stayed unnoticed');})]);
+    } finally {
+      holding.dispose();
+      for (const pid of fs.readFileSync(descendants, 'utf8').trim().split(' ')) try {process.kill(Number(pid));} catch {}
+    }
     await gated();
     assert.equal(cli.write, undefined); assert.equal(cli.child, undefined, 'No public raw CLI bypass');
     await Promise.all([cli.start(), cli.start()]); assert.equal(starts.length, 1);

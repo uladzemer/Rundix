@@ -1222,13 +1222,16 @@ function open(kind, refresh = true, changeItems = null) {
       const items=[...connectionMenu.items].sort((left,right)=>accountSortMode==='name' ? left.label.localeCompare(right.label) : score(left)-score(right) || left.label.localeCompare(right.label));
       const rerender=()=>{close();open('account',false);};
       const sortLabel=connectionMenu.sortLabel || WorkbenchI18n.t('По лимиту');
-      row(target,WorkbenchI18n.t('Сортировка'),accountSortMode==='limit'?sortLabel:WorkbenchI18n.t('По имени'),rerender,{disabled:state.busy || state.authBusy || state.compacting});
-      row(target,sortLabel,'',()=>{accountSortMode='limit';persist();rerender();},{checked:accountSortMode==='limit',disabled:state.busy || state.authBusy || state.compacting});
-      row(target,WorkbenchI18n.t('По имени'),'',()=>{accountSortMode='name';persist();rerender();},{checked:accountSortMode==='name',disabled:state.busy || state.authBusy || state.compacting});
+      row(target,WorkbenchI18n.t('Сортировка'),accountSortMode==='limit'?sortLabel:WorkbenchI18n.t('По имени'),rerender,{disabled:state.authBusy});
+      row(target,sortLabel,'',()=>{accountSortMode='limit';persist();rerender();},{checked:accountSortMode==='limit',disabled:state.authBusy});
+      row(target,WorkbenchI18n.t('По имени'),'',()=>{accountSortMode='name';persist();rerender();},{checked:accountSortMode==='name',disabled:state.authBusy});
+      if(items.some(item=>item.chatSelection))target.append(el('small',WorkbenchI18n.language==='en'
+        ? 'For the next send in this chat. Running tasks keep their account.'
+        : 'Для следующей отправки в этом чате. Текущие задачи сохранят свой аккаунт.'));
       for (const item of items) {
         const button=row(target,item.label,item.detail,
-        ()=>send('connectionMenuAction',{id:item.id,revision:connectionMenu.revision}),
-        {checked:item.checked,disabled:item.disabled || state.busy || state.authBusy || state.compacting});
+        ()=>send('connectionMenuAction',{id:item.id,revision:connectionMenu.revision,...(item.chatSelection?{chatSelection:true}:{})}),
+        {checked:item.checked,disabled:item.disabled || state.authBusy || (!item.chatSelection && (state.busy || state.compacting))});
         if(item.quota?.length){
           const quota=el('span',undefined,'connection-quota');
           for(const window of item.quota){

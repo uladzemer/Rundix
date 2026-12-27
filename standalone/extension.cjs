@@ -148,7 +148,7 @@ function activate(context) {
     ['open','click','fill','navigate'].every(action=>browserHost.available({action,screenshot:true}));
   function browserStatus(s) {
     const info = diagnostics.get(s);
-    const status = info && info.server === core.state.server && info.limitsEpoch === core.state.limitsEpoch ? info.status : {};
+    const status = info && info.server === chatCore(s).state.server && info.limitsEpoch === chatCore(s).state.limitsEpoch ? info.status : {};
     return {access:browserAccess,ready:browserReady(),...status};
   }
   const core = createSessionCore({
@@ -209,7 +209,8 @@ function activate(context) {
       recordSelection: s => mcpHost.tasks.recordSelection(s),
     }),
   });
-  const { sessions, store, library, connections, pendingLogin, pendingRequests, turnLeases } = core;
+  const { sessions, store, library, connections, pendingLogin, pendingRequests, chats } = core;
+  const chatCore = chats.current;
   for (const key of context.workspaceState
     .keys()
     .filter((key) => key.startsWith("session:"))) {
@@ -811,7 +812,7 @@ function activate(context) {
         parentId: s.parentId,
         busy: s.busy,
         unread: !!library.get(s).unread,
-        pending: [...pendingRequests.values()].some(
+        pending: [...chatCore(s).pendingRequests.values()].some(
           (r) => r.params?.threadId === s.id,
         ),
       }));
@@ -848,20 +849,20 @@ function activate(context) {
           model: s.model,
           effort: s.effort,
           ...(s.mcpTask?{lastSelection:s.lastSelection || null,turnSelections:require('./runtime/turn-selections.cjs').history(s)}:{}),
-          models: core.state.catalog,
+          models: chatCore(s).state.catalog,
           cli: {...cliInfo, channel:cliChannel(),autoUpdate:vscode.workspace.getConfiguration('rundix').get('cliAutoUpdate',true),custom:!!configuredCliPath()},
-          modelsUpdatedAt: core.state.catalogUpdatedAt,
-          account: connections.projectAccount(core.state.account),
-          connection: connections.display(),
+          modelsUpdatedAt: chatCore(s).state.catalogUpdatedAt,
+          account: connections.projectAccount(chatCore(s).state.account),
+          connection: chats.display(s),
           mcpBridgeRunning:serviceMode?!!serviceClient?.peer && !serviceClient.peer.closed:!!mcpHost.bridge,
-          authBusy: core.state.authBusy,
+          authBusy: (core.state.authBusy || chatCore(s).state.authBusy),
           chatWidth:vscode.workspace.getConfiguration('rundix').get('chatWidth','wide'),
           browser:browserStatus(s),
           contextDisplay:vscode.workspace.getConfiguration('rundix').get('contextDisplay','percent'),
           controlMotion:vscode.workspace.getConfiguration('rundix').get('controlMotion','auto'),
           activityMotion:vscode.workspace.getConfiguration('rundix').get('activityMotion','auto'),
-          limits: core.state.limits,
-          loginPending: !!core.state.loginId,
+          limits: chatCore(s).state.limits,
+          loginPending: !!chatCore(s).state.loginId,
           busy: s.busy,
           turnId:s.turnId || null,
           turnStartedAt:s.turnStartedAt || null,
@@ -913,7 +914,7 @@ function activate(context) {
             tool: item.tool,
             changes: item.type === "fileChange" ? item.changes : undefined,
           })),
-          requests: [...pendingRequests.values()]
+          requests: [...chatCore(s).pendingRequests.values()]
             .filter(
               (r) =>
                 r.params?.threadId === s.id ||
@@ -1011,6 +1012,7 @@ function activate(context) {
         if (outcome === 'cancel') return;
         connections.select(outcome === 'local' ? 'local' : id);
       }
+      chats.dispose();
       await resetConnection();
       await connections.menu.refresh();
     }, {exclusive:true});
@@ -1021,7 +1023,7 @@ function activate(context) {
     if (choice) await configureConnection(choice.id);
   }
   const refreshLimits = (...args) => core.refreshLimits(...args);
-  const updateDraftModel = (...args) => core.updateDraftModel(...args);
+  const updateDraftModel = (...args) => chatCore(args[0]).updateDraftModel(...args);
   const refreshCatalog = (...args) => core.refreshCatalog(...args);
   function save(...args) { return core.save(...args); }
   function html(webview) {
@@ -1054,11 +1056,11 @@ function activate(context) {
       true,
     );
   }
-  function syncExternal(...args) { return core.syncExternal(...args); }
+  function syncExternal(...args) { return chatCore(args[0]).syncExternal(...args); }
   async function loadSelected(s) {
     try {
       await syncExternal(s);
-      await connect();
+      await chatCore(s).connect();
       updateDraftModel(s);
       if (s.id && !s.loaded) await resume(s, s.id);
       s.error = null;
@@ -1225,7 +1227,7 @@ function activate(context) {
         delete s.queuedAttachmentDraft;
         void save(s);
         void library.close(s, column);
-        if (!s.busy) sessions.delete(key);
+        if (!s.busy) { chats.release(s); sessions.delete(key); }
       }
       void vscode.commands.executeCommand(
         "setContext",
@@ -1275,7 +1277,7 @@ function activate(context) {
     view(s).panel = null;
     delete s.queuedAttachmentDraft;
     host.keys.splice(index, 1);
-    if (!s.busy) sessions.delete(s.key);
+    if (!s.busy) { chats.release(s); sessions.delete(s.key); }
     void vscode.commands.executeCommand(
       "setContext",
       "rundix.hasClosed",
@@ -1291,9 +1293,9 @@ function activate(context) {
     await saveHost(host);
     treeEvents.fire();
   }
-  function resume(...args) { return core.resume(...args); }
+  function resume(...args) { return chatCore(args[0]).resume(...args); }
   function send(...args) { return core.send(...args); }
-  function hasPendingQuestions(...args) { return core.hasPendingQuestions(...args); }
+  function hasPendingQuestions(...args) { return chatCore(args[0]).hasPendingQuestions(...args); }
   async function setMode(s, id) {
     const selected = modes.modes.find((m) => m.id === id);
     if (!selected) throw Error(locale.t("Неизвестный режим работы."));
@@ -1304,9 +1306,9 @@ function activate(context) {
     s.prefs.pendingMode=null;
     await applyMode(s,id);
   }
-  function queueFollowUp(...args) { return core.queueFollowUp(...args); }
-  function steer(...args) { return core.steer(...args); }
-  function drainFollowUps(...args) { return core.drainFollowUps(...args); }
+  function queueFollowUp(...args) { return chatCore(args[0]).queueFollowUp(...args); }
+  function steer(...args) { return chatCore(args[0]).steer(...args); }
+  function drainFollowUps(...args) { return chatCore(args[0]).drainFollowUps(...args); }
   async function applyPendingMode(s){
     if(s.modeChange)return s.modeChange;
     if(s.busy || !s.prefs.pendingMode)return;
@@ -1325,14 +1327,14 @@ function activate(context) {
     const selected=modes.modes.find(mode=>mode.id===id);
     if(!selected)throw Error(locale.t('Неизвестный режим работы.'));
     if (s.id && !preflight.preparing(s.preflight)) {
-      await connect();
+      await chatCore(s).connect();
       // The model chosen in this chat may not have reached the thread yet.
       if (!s.loaded) await resume(s, s.id, s.model ? {preserveSelection:true} : {});
       const { approvalPolicy, approvalsReviewer, sandboxPolicy } = modes.policy(
         id,
         s.cwd,
       );
-      await core.state.server.request("thread/settings/update", {
+      await chatCore(s).state.server.request("thread/settings/update", {
         threadId: s.id,
         approvalPolicy,
         approvalsReviewer,
@@ -1406,21 +1408,21 @@ function activate(context) {
         await save(s);throw error;
       }finally{s.approvingTask=false;publish(s);}
     } else if (msg.action === "limits") {
-      await connect();
-      await refreshAccount();
-      await refreshLimits();
+      await chatCore(s).connect();
+      await chatCore(s).refreshAccount();
+      await chatCore(s).refreshLimits();
     } else if(msg.action==='models') {
-      await connect();await refreshAccount();await refreshCatalog();
+      await chatCore(s).connect();await chatCore(s).refreshAccount();await chatCore(s).refreshCatalog();
     } else if (msg.action === 'browserAccess' && typeof msg.enabled === 'boolean') {
       await context.workspaceState.update('browserAccess',msg.enabled);
       browserAccess = msg.enabled;
       browserGeneration++;
       broadcast();
     } else if (msg.action === 'browserDiagnostics') {
-      const {server,limitsEpoch} = core.state;
+      const {server,limitsEpoch} = chatCore(s).state;
       const localWindows = process.platform === 'win32' && !vscode.env.remoteName;
       const status = await require('./runtime/browser-diagnostics.cjs').diagnose(server,localWindows);
-      if (server !== core.state.server || limitsEpoch !== core.state.limitsEpoch || !hasChat(s)) return;
+      if (server !== chatCore(s).state.server || limitsEpoch !== chatCore(s).state.limitsEpoch || !hasChat(s)) return;
       diagnostics.set(s,{server,limitsEpoch,status});
       publish(s);
       const ru = locale.language === 'ru';
@@ -1442,7 +1444,7 @@ function activate(context) {
     } else if(msg.action==='cliCheck') {
       void checkCliUpdates(true);
     } else if (msg.action === "ready") {
-      await connect();
+      await chatCore(s).connect();
       if (s.id && !s.loaded) await resume(s, s.id);
       publish(s);
     } else if (msg.action === 'queuePause') {
@@ -1543,7 +1545,7 @@ function activate(context) {
         }
       } finally {releaseQueue();}
     } else if(msg.action==='answerAsync') {
-      return core.answerAsync(s, msg);
+      return chatCore(s).answerAsync(s, msg);
     } else if (msg.action === "send" || msg.action === 'enqueue') {
       if(s.approvingTask)throw Error(locale.t('Дождитесь обработки уточнений перед согласованием.'));
       if(preflight.preparing(s.preflight))s.preflight.skipped=false;
@@ -1578,7 +1580,7 @@ function activate(context) {
         await save(s);
       }
     } else if (msg.action === "stop") {
-      return core.stop(s);
+      return chatCore(s).stop(s);
     } else if (msg.action === "language") {
       if (!["auto", "en", "ru"].includes(msg.language))
         throw Error("Unsupported interface language.");
@@ -1600,7 +1602,7 @@ function activate(context) {
             "Ветку можно создать после завершения задачи в сохранённой сессии.",
           ),
         );
-      await connect();
+      await chatCore(s).connect();
       // A deleted worktree directory must not be inherited by the branch.
       await require('./runtime/chat-worktrees.cjs').recover({save,publish,cwd},s);
       const item = msg.itemId
@@ -1613,7 +1615,7 @@ function activate(context) {
         : null;
       if (msg.itemId && !item)
         throw Error(locale.t("Ход для создания ветки не найден."));
-      const result = await core.state.server.request("thread/fork", {
+      const result = await chatCore(s).state.server.request("thread/fork", {
         threadId: s.id,
         ...(item ? { lastTurnId: item.turnId } : {}),
         cwd: s.cwd || cwd(),
@@ -1623,7 +1625,7 @@ function activate(context) {
         sandbox: "workspace-write",
       });
       const name = s.name + locale.t(" — ветка");
-      await core.state.server.request("thread/name/set", {
+      await chatCore(s).state.server.request("thread/name/set", {
         threadId: result.thread.id,
         name,
       });
@@ -1676,8 +1678,8 @@ function activate(context) {
       if (!name || name.length > 200)
         throw Error(locale.t("Имя должно содержать от 1 до 200 символов."));
       if (s.id) {
-        await connect();
-        await core.state.server.request("thread/name/set", { threadId: s.id, name });
+        await chatCore(s).connect();
+        await chatCore(s).state.server.request("thread/name/set", { threadId: s.id, name });
       }
       s.name = name;
       s.customName = true;
@@ -1697,7 +1699,7 @@ function activate(context) {
       if (typeof msg.key === "string") openEntry({ key: msg.key, id: msg.id });
       else if (typeof msg.id === "string") openEntry({ id: msg.id });
     } else if (msg.action === "older" && s.cursor) {
-      const page = await core.state.server.request("thread/items/list", {
+      const page = await chatCore(s).state.server.request("thread/items/list", {
         threadId: s.id,
         limit: 200,
         sortDirection: "desc",
@@ -1710,8 +1712,8 @@ function activate(context) {
       s.cursor = page.nextCursor;
       publish(s);
     } else if (msg.action === "settings" || msg.action === "defaults") {
-      await connect();
-      const model = core.state.catalog.find(
+      await chatCore(s).connect();
+      const model = chatCore(s).state.catalog.find(
         (model) => model.model === (msg.model || s.model),
       );
       if (!model)
@@ -1737,7 +1739,7 @@ function activate(context) {
       }
       if (s.id && !s.busy && !s.followUpSending) {
         if (!s.loaded) await resume(s, s.id);
-        await core.state.server.request("thread/settings/update", {
+        await chatCore(s).state.server.request("thread/settings/update", {
           threadId: s.id,
           model: model.model,
           effort,
@@ -1758,20 +1760,20 @@ function activate(context) {
     } else if (msg.action === 'fast') {
       if(typeof msg.enabled!=='boolean')return;
       if(s.busy || s.compacting)throw Error(locale.t('Меняйте скорость после завершения текущей задачи.'));
-      await connect();
-      const tier=speed.fastTier(core.state.catalog.find(model=>model.model===s.model));
+      await chatCore(s).connect();
+      const tier=speed.fastTier(chatCore(s).state.catalog.find(model=>model.model===s.model));
       if(msg.enabled && !tier)throw Error(locale.t('Fast недоступен для этой модели или аккаунта.'));
       if(s.id){
         if(!s.loaded)await resume(s,s.id);
-        await core.state.server.request('thread/settings/update',{threadId:s.id,serviceTier:msg.enabled?tier:null});
+        await chatCore(s).state.server.request('thread/settings/update',{threadId:s.id,serviceTier:msg.enabled?tier:null});
       }
       s.prefs.fast=msg.enabled;await save(s);publish(s);
     } else if (msg.action === "mode") {
       await setMode(s, msg.mode);
     } else if (msg.action === "ultra") {
       if (typeof msg.enabled !== "boolean") return;
-      await connect();
-      const model = core.state.catalog.find((m) => m.model === s.model),
+      await chatCore(s).connect();
+      const model = chatCore(s).state.catalog.find((m) => m.model === s.model),
         options = model?.supportedReasoningEfforts || [];
       if (!options.some((o) => o.reasoningEffort === "ultra"))
         throw Error(locale.t("Эта модель не поддерживает Ultra."));
@@ -1831,27 +1833,27 @@ function activate(context) {
       await save(s);
       publish(s);
     } else if (msg.action === "compact") {
-      if (core.state.authBusy) throw Error(locale.t('Дождитесь переключения аккаунта.'));
+      if ((core.state.authBusy || chatCore(s).state.authBusy)) throw Error(locale.t('Дождитесь переключения аккаунта.'));
       if (!s.id || s.busy)
         throw Error(
           locale.t("Сжатие доступно для свободной сохранённой сессии."),
         );
       const accountLease = store.acquire('account-credentials');
       try {
-      await connect();
+      await chatCore(s).connect();
       if (!s.loaded) await resume(s, s.id);
       const release = store.acquire(s.id);
-      turnLeases.set(s.id, release);
+      chatCore(s).turnLeases.set(s.id, release);
       s.compacting = true;
       s.busy = true;
       s.turnStartedAt=Date.now();
       s.usageStale = true;
       publish(s);
       try {
-        await core.state.server.request("thread/compact/start", { threadId: s.id });
+        await chatCore(s).state.server.request("thread/compact/start", { threadId: s.id });
       } catch (error) {
         release();
-        turnLeases.delete(s.id);
+        chatCore(s).turnLeases.delete(s.id);
         s.compacting = false;
         s.busy = false;
         throw error;
@@ -1922,7 +1924,7 @@ function activate(context) {
       else if (msg.action === "copyBookmark")
         await vscode.env.clipboard.writeText(bookmark.text);
       else {
-        await connect();
+        await chatCore(s).connect();
         if (s.id && !s.loaded) await resume(s, s.id);
         let pages = 0;
         while (
@@ -1930,7 +1932,7 @@ function activate(context) {
           s.cursor &&
           pages++ < 40
         ) {
-          const page = await core.state.server.request("thread/items/list", {
+          const page = await chatCore(s).state.server.request("thread/items/list", {
             threadId: s.id,
             limit: 200,
             sortDirection: "desc",
@@ -1956,8 +1958,8 @@ function activate(context) {
         });
       }
     } else if (msg.action === "skills") {
-      await connect();
-      const result = await core.state.server.request("skills/list", {
+      await chatCore(s).connect();
+      const result = await chatCore(s).state.server.request("skills/list", {
         cwds: s.cwd || cwd() ? [s.cwd || cwd()] : [],
         forceReload: !!msg.forceReload,
       });
@@ -2079,7 +2081,7 @@ function activate(context) {
         { preview: false },
       );
     } else if (msg.action === "answer") {
-      return core.answer(s, msg);
+      return chatCore(s).answer(s, msg);
     } else if (msg.action === "openReference") {
       const target = reference(s.items, msg.itemId, msg.href, s.cwd || cwd());
       if (target.url && msg.beside === true) await openBrowser(target.url);
@@ -2087,7 +2089,7 @@ function activate(context) {
         await vscode.env.openExternal(vscode.Uri.parse(target.url));
       else await openFileReference(target);
     } else if (msg.action === "requestUrl") {
-      const request = pendingRequests.get(String(msg.id));
+      const request = chatCore(s).pendingRequests.get(String(msg.id));
       if (
         !request ||
         (request.params.threadId && request.params.threadId !== s.id) ||
@@ -2101,6 +2103,12 @@ function activate(context) {
     } else if (msg.action === 'connectionSettings') {
       await chooseConnection();
     } else if (msg.action === 'connectionMenuAction') {
+      if(msg.chatSelection===true){
+        chats.choose(s,msg.revision,msg.id);
+        await connections.menu.refresh();
+        broadcast();
+        return;
+      }
       await withLocalSignIn(async () => {
         const outcome=await connections.menu.run(msg.revision,msg.id);
         if (outcome === 'activate') await resetConnection();
@@ -2109,7 +2117,7 @@ function activate(context) {
     } else if (msg.action === 'accountRefresh') {
       const readingMenu=connections.menu.refresh(broadcast);
       broadcast();
-      try { await readingMenu; broadcast(); await refreshAccountStatus(); }
+      try { await readingMenu; broadcast(); await chatCore(s).refreshAccountStatus(); }
       finally { broadcast(); }
     } else if (msg.action === "accountCancel") {
       await pendingLogin.cancel();
@@ -2142,8 +2150,9 @@ function activate(context) {
         broadcast();
       });
     } else if (msg.action === "retry") {
-      await withLocalSignIn(async () => {
-        await resetConnection();
+      const owner=chatCore(s);
+      await owner.withLocalSignIn(async () => {
+        await owner.resetConnection();
         if (s.id) await resume(s, s.id);
         s.error = null;
         publish(s);
@@ -2512,6 +2521,7 @@ function activate(context) {
   context.subscriptions.push({
     dispose() {
       core.state.disposed=true;clearInterval(maintenanceTimer);
+      chats.dispose();
       core.state.server?.dispose(); pendingLogin.finish();
       mcpHost.dispose();
     },
@@ -2534,6 +2544,7 @@ function activate(context) {
       menuVersion: 1,
       recoveryVersion: 1,
       windowSelectionVersion: 1,
+      chatSelectionVersion: 1,
       registerProvider(owner, provider) { const subscription = connections.register(owner, provider); broadcast(); return subscription; },
       configure: configureConnection,
       useLocal: () => configureConnection('local'),

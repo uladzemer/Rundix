@@ -19,6 +19,7 @@ async function main(){
   async waitForExit(){if(blockExit)throw Object.assign(Error('Synthetic exit deadline'),{code:'CLI_EXIT_PENDING',retryable:true});await this.exited;}
   async request(method,params){
    calls.push({server:this.number,method,params});
+   if(method==='thread/unsubscribe' || method==='turn/interrupt')return {};
    if(method==='account/read')return {account:{type:'chatgpt',email:'synthetic-'+account+'@example.test'}};
    if(method==='account/rateLimits/read'){
     if(this.number===2)await new Promise(resolve=>{releaseLimits=resolve;});
@@ -134,6 +135,50 @@ async function main(){
    s.busy=true;await assert.rejects(core.withLocalSignIn(async()=>{}));s.busy=false;
    assert.equal(core.state.authBusy,false);
   }finally{otherWindowTurn();delete provider.windowSelection;}
+  // The ordinary MCP connection remains live while this chat pins another client.
+  const mainClient=core.state.server, bindings=[];
+  const mcp=core.createSession({key:'synthetic-task',saved:{id:'synthetic-task-thread',mcpTask:true,busy:true,turnId:'synthetic-task-turn'}});
+  provider.readMenu=async()=>({title:'Synthetic',items:[{id:'second',label:'Second',chatSelection:true},{id:'third',label:'Third',chatSelection:true}]});
+  provider.runMenuAction=()=>assert.fail('Must not switch the window');
+  provider.bindChat=id=>({authenticate(){bindings.push(id);}});
+  const menu=core.connections.menu;
+  await menu.refresh();
+  const revision=menu.snapshot().revision;
+  assert.throws(()=>core.chats.choose(mcp,revision,'second'));
+  await assert.rejects(menu.run(revision,'second'));
+  s.busy=true;
+  core.chats.choose(s,revision,'second');
+  assert.throws(()=>core.chats.choose(s,revision,'third'));
+  assert.equal(core.chats.current(s),core);
+  assert.equal(core.chats.current(mcp),core);
+  s.loaded=true;s.queuePaused=false;s.followUps=[];s.stopRequested=false;s.turnId='synthetic-before-switch';
+  await core.save(s);
+  await core.queueFollowUp(s,'Synthetic manual turn',[]);
+  assert.equal(bindings.length,0);
+  mainClient.emit('notification',{method:'turn/completed',params:{threadId:s.id,turn:{id:s.turnId,status:'completed'}}});
+  await until(()=>!s.followUpSending);
+  assert.equal(s.error || null,null);
+  assert.equal(s.followUps.length,0);
+  const chat=core.chats.current(s);
+  assert.notEqual(chat,core);
+  assert.ok(bindings.length && bindings.every(id=>id==='second'));
+  assert.equal(starts().at(-1).server,chat.state.server.number);
+  assert.equal(core.state.server,mainClient);assert.ok(!mainClient.stopped && mcp.busy && s.busy);
+  await menu.refresh();core.chats.choose(s,menu.snapshot().revision,'third');
+  await core.chats.current(s).stop(s);
+  assert.equal(calls.at(-1).method,'turn/interrupt');assert.equal(calls.at(-1).server,chat.state.server.number);
+  chat.state.server.emit('notification',{method:'turn/completed',params:{threadId:s.id,turn:{id:s.turnId,status:'interrupted'}}});
+  assert.ok(!s.busy && mcp.busy);
+  provider.bindChat=()=>{throw Error('Synthetic unavailable');};
+  const before=starts().length;
+  await assert.rejects(core.send(s,'Synthetic draft'),/Synthetic unavailable/);
+  assert.equal(starts().length,before);assert.equal(core.chats.current(s),chat);
+  const pending=core.createSession({key:'synthetic-pending'});
+  await menu.refresh();core.chats.choose(pending,menu.snapshot().revision,'second');
+  await menu.refresh();
+  assert.equal(core.chats.display(pending).menu.items[0].checked,true);
+  core.chats.dispose();
+  assert.equal(core.chats.display(pending).menu.items[0].checked,false);
   console.log('PASS handoff: per-window selection barrier, confirmed exit, fresh quotas, transient writer retry, same-thread continuation, preserved draft/FIFO, stop deadline and startup failure recovery.');
  }finally{
   core?.stopAccountServer();for(const client of transports)client.close();

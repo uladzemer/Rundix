@@ -28,6 +28,7 @@ class Connections {
         typeof provider.label !== 'string' || !provider.label.trim() || provider.label.length > 100 ||
         typeof provider.authenticate !== 'function' || typeof provider.configure !== 'function' ||
         (provider.recoverConnection !== undefined && typeof provider.recoverConnection !== 'function') ||
+        (provider.bindChat !== undefined && typeof provider.bindChat !== 'function') ||
         (provider.windowSelection !== undefined && typeof provider.windowSelection !== 'boolean') ||
         (provider.accountLabel !== undefined && (typeof provider.accountLabel !== 'string' || provider.accountLabel.length > 100)) ||
         ((provider.readMenu !== undefined || provider.runMenuAction !== undefined) &&

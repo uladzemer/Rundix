@@ -9,6 +9,7 @@
 !LICENSE
 !THIRD_PARTY_NOTICES.txt
 !runtime/account.cjs
+!runtime/chat-connections.cjs
 !runtime/model-capacity.cjs
 !runtime/limit-recovery.cjs
 !runtime/async-questions.cjs

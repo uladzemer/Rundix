@@ -28,7 +28,7 @@ async function resumeThread(deps, s, id, {preserveSelection=s.mcpTask === true &
   if (s.id !== originalId)
     throw Object.assign(new Error('Chat changed while restoring the thread. Retry when connected.'), { code: 'STALE_SESSION_RESUME' });
   if (s.id === id && s.loaded) return;
-  const existing = [...deps.sessions.values()].find(
+  const existing = [...(deps.allSessions || deps.sessions).values()].find(
     (other) => other !== s && other.id === id && deps.hasChat(other),
   );
   if (existing) {

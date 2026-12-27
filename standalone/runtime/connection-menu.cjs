@@ -11,7 +11,7 @@ function project(value) {
     ids.add(item.id);
     if(item.order !== undefined && (!Number.isSafeInteger(item.order) || Math.abs(item.order)>1000000))throw Error('Invalid connection menu.');
     if (item.quota !== undefined && (!Array.isArray(item.quota) || item.quota.length > 4 || item.quota.some(quota => !quota || !text(quota.label,32) || !Number.isFinite(quota.remaining) || quota.remaining < 0 || quota.remaining > 100 || (quota.resetAt !== undefined && quota.resetAt !== null && (!Number.isFinite(quota.resetAt) || quota.resetAt <= 0 || quota.resetAt > 8640000000000))))) throw Error('Invalid connection menu.');
-    return {id:item.id,label:item.label,detail:item.detail || '',...(item.order !== undefined ? {order:item.order} : {}),quota:item.quota?.map(quota=>({label:quota.label,remaining:quota.remaining,resetAt:quota.resetAt ?? null})),checked:item.checked === true,disabled:item.disabled === true};
+    return {id:item.id,...(item.chatSelection===true ? {chatSelection:true} : {}),label:item.label,detail:item.detail || '',...(item.order !== undefined ? {order:item.order} : {}),quota:item.quota?.map(quota=>({label:quota.label,remaining:quota.remaining,resetAt:quota.resetAt ?? null})),checked:item.checked === true,disabled:item.disabled === true};
   })};
 }
 function bounded(read, timeout) {
@@ -47,12 +47,16 @@ class ConnectionMenu {
       if (this.sequence===sequence) this.current={owner,value:{error:true}};
     }
   }
-  async run(revision,id) {
+  consume(revision,id,chat=false) {
     const menu=this.current;
     this.registry.assertCurrent(menu?.owner || {});
-    if (!menu || menu.value.revision!==revision || !menu.value.items?.some(item=>item.id===id && !item.disabled))
+    if (!menu || menu.value.revision!==revision || !menu.value.items?.some(item=>item.id===id && !item.disabled && (item.chatSelection===true)===chat))
       throw Error('Connection menu changed. Open it again.');
     this.clear();
+    return menu;
+  }
+  async run(revision,id) {
+    const menu=this.consume(revision,id);
     // Mutations are not raced against a timeout: the provider must bound its
     // operation, and the host credential lease stays held until it completes.
     const outcome=await menu.owner.provider.runMenuAction(id);

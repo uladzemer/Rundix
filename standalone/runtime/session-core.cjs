@@ -15,7 +15,7 @@ const { readCatalog } = require('./model-catalog.cjs');
 const locale = require('../ui/i18n.js');
 const preflight = require('./task-preflight.cjs');
 
-function createSessionCore(host) {
+function createSessionCore(host, scope) {
   const clock = host.clock || { now: () => Date.now(), setTimeout, clearTimeout };
   const state = {
     loginId: undefined, server: undefined, connecting: undefined,
@@ -27,10 +27,15 @@ function createSessionCore(host) {
     accountStatusRequest: null, cliPrepared: null, disposed: false,
     catalogRequest: null, catalogUpdatedAt: 0, accountReadRevision: 0, accountRequestEpoch: 0,
   };
-  const sessions = new Map(), pendingRequests = new Map(), threadReleases = new Map(), turnLeases = new Map();
-  const store = new SessionStore(path.join(host.paths.storage, 'sessions-v1'));
-  const library = new SessionLibrary(host.workspaceState, store);
-  const connections = new Connections({ store, activateOwner: host.activateConnectionOwner });
+  const sessions = scope?.sessions || new Map(), pendingRequests = new Map(), threadReleases = new Map(), turnLeases = new Map();
+  const store = scope?.store || new SessionStore(path.join(host.paths.storage, 'sessions-v1'));
+  const library = scope?.library || new SessionLibrary(host.workspaceState, store);
+  const connections = scope?.connections || new Connections({ store, activateOwner: host.activateConnectionOwner });
+  const chats = scope?.chats || require('./chat-connections.cjs').createChatConnections({
+    sessions, store, library, connections, create: options => createSessionCore(host, options),
+    root: () => api,
+  });
+  const owned = chats.view(scope);
   const providerClients = new WeakMap();
   const retiringServers = new Set();
   const broadcast = () => host.events.changed();
@@ -40,10 +45,13 @@ function createSessionCore(host) {
   // the host's editor API, context, resource identifiers or presentation handles.
   const deps = {
     AppServer: host.createTransport || AppServer, PendingLogin, serviceMode:host.serviceMode===true,
-    sessions, pendingRequests, threadReleases, turnLeases, store, library, connections,
+    sessions:owned, allSessions:sessions, pendingRequests, threadReleases, turnLeases, store, library, connections,
     storagePath: host.paths.storage, workspaceState: host.workspaceState,
     settings: host.settings, trusted: host.trusted, editorSelection: host.editorSelection,
-    hasChat: host.hasChat, isActive: host.isActive, target: host.activeSession,
+    hasChat: host.hasChat, isActive: host.isActive, target: () => {
+      const s=host.activeSession();
+      return s && owned.get(s.key)===s ? s : undefined;
+    },
     select: host.openChat, loadSelected: host.loadSelected,
     broadcast, publish, cwd, locale, preflight, fs, path, randomUUID,
     output: { appendLine: message => host.logger(message) },
@@ -85,6 +93,8 @@ function createSessionCore(host) {
   const modules = ['server-connection', 'connection-recovery', 'session-persistence', 'session-resume', 'send-queue', 'question-policy', 'question-answer', 'session-actions', 'mcp-access'];
   for (const name of modules) for (const [key, operation] of Object.entries(require('./' + name + '.cjs')))
     operations[key] = deps[key] = (...args) => operation(deps, ...args);
+  const sendHere = operations.send;
+  deps.send = operations.send = (s,...args) => chats.send(s,...args);
   const browserSignInMessage = (...args) => require('./account-lifecycle.cjs').browserSignInMessage(deps, ...args);
   const pendingLogin = require('./account-lifecycle.cjs').createPendingLogin(deps);
   Object.assign(deps, { pendingLogin, browserSignInMessage });
@@ -165,7 +175,7 @@ function createSessionCore(host) {
       state.limitsEpoch++;
       state.limitsRequest = null;
       state.limits = { buckets: [], loading: false, updatedAt: null, error: false };
-      for (const s of sessions.values()) if (!s.busy) s.loaded = false;
+      for (const s of owned.values()) if (!s.busy) s.loaded = false;
       void refreshLimits();
     }
     broadcast();
@@ -176,7 +186,7 @@ function createSessionCore(host) {
   // connection, imported history), so tasks in other windows must be idle too.
   async function withLocalSignIn(operation, {exclusive = false} = {}) {
     if (pendingLogin.current) throw Error(browserSignInMessage());
-    if (state.authBusy || state.connectionStarting || state.accountStatusRequest || [...sessions.values()].some(session => session.busy || session.compacting || session.sendingTask))
+    if (state.authBusy || state.connectionStarting || state.accountStatusRequest || [...(scope ? owned : sessions).values()].some(session => session.busy || session.compacting || session.sendingTask))
       throw Error(locale.t('Дождитесь завершения задач перед сменой аккаунта.'));
     const release = store.acquire('account-credentials');
     try {
@@ -210,7 +220,7 @@ function createSessionCore(host) {
       await refreshAccount();
       await Promise.all([refreshLimits(), refreshCatalog()]);
     };
-    const idle = !state.connectionStarting && ![...sessions.values()].some(session => session.busy || session.compacting || session.sendingTask);
+    const idle = !state.connectionStarting && ![...owned.values()].some(session => session.busy || session.compacting || session.sendingTask);
     const recover = connections.selection().id !== 'local' && idle;
     state.accountStatusRequest = (recover ? withLocalSignIn(async () => {
       await deps.recoverConnection();
@@ -226,7 +236,7 @@ function createSessionCore(host) {
     state.server?.removeAllListeners(); state.server?.dispose(); state.server = null; state.connecting = null; state.connectionStarting = false;
   }
   async function resetConnection() {
-    for (const session of sessions.values()) { await save(session); session.loaded = false; }
+    for (const session of owned.values()) { await save(session); session.loaded = false; }
     stopAccountServer(); state.activeConnection = null;
     state.account = null; state.catalog = []; state.catalogUpdatedAt = 0;
     state.accountRequestEpoch++; state.limitsEpoch++; state.limitsRequest = null;
@@ -290,7 +300,7 @@ function createSessionCore(host) {
       state.catalog=available;state.catalogUpdatedAt=clock.now();
       state.defaultModel=config.config?.model || state.catalog.find(m=>m.isDefault)?.model;
       state.defaultEffort=config.config?.model_reasoning_effort;
-      for(const s of sessions.values()){
+      for(const s of owned.values()){
         updateDraftModel(s);
         publish(s);
       }
@@ -304,10 +314,11 @@ function createSessionCore(host) {
     if(client!==state.server)throw Error(locale.t('Соединение изменилось. Повторите подготовку задачи.'));
     return preflight.restrictedConfig(result.config);
   }
-  return {
-    state, sessions, pendingRequests, threadReleases, turnLeases, store, library, connections, pendingLogin,
+  const api = {
+    chats, sendHere, state, sessions, pendingRequests, threadReleases, turnLeases, store, library, connections, pendingLogin,
     ...operations, capacityRecovery:deps.capacityRecovery, createSession, browserSignInMessage, providerClient, refreshAccount, recoverAccount, withLocalSignIn,
     refreshAccountStatus, stopAccountServer, resetConnection, refreshLimits, updateDraftModel, refreshCatalog, preparationConfig,
   };
+  return api;
 }
 module.exports = { createSessionCore };

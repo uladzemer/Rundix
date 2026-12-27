@@ -61,7 +61,7 @@ function audit(file) {
   }
   for (const required of ['extension/extension.cjs', 'extension/package.json', 'extension/readme.md', 'extension/changelog.md',
     'extension/runtime/mcp-server.cjs', 'extension/runtime/mcp-bridge.cjs', 'extension/runtime/mcp-tasks.cjs',
-    'extension/runtime/account-lifecycle.cjs',
+    'extension/runtime/account-lifecycle.cjs', 'extension/runtime/chat-connections.cjs',
     'extension/runtime/session-persistence.cjs',
     'extension/runtime/session-core.cjs', 'extension/runtime/mcp-host.cjs', 'extension/runtime/session-actions.cjs',
     'extension/runtime/session-resume.cjs',

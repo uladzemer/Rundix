@@ -54,6 +54,12 @@ For such a provider the host relaxes only the cross-window part of the barrier:
 
 Local CLI sign-in keeps the full barrier: its sign-in is one file shared by every window. The background MCP service uses its own provider contract and is not affected by this flag.
 
+## Chat selection (0.4.44+)
+
+When api.connections.chatSelectionVersion === 1, providers may mark individual menu items with chatSelection: true and implement synchronous bindChat(id). A marked item only records a choice for that open editor chat. It never calls runMenuAction. The next manual or queued send creates an isolated CLI with a fresh binding. Steering, approvals and automatic recovery stay with the current turn. MCP tasks keep the window or service connection. Closing the chat or reconfiguring the connection clears the choice.
+
+The binding provides authenticate(client), handleRequest(client, request) for the registered request methods, and optional synchronous dispose(). Revalidate policy and availability before login, keep renewals on the selected account and bound network waits. Never update shared selection or substitute another account. If unavailable, reject the send. No binding or menu choice is persisted. On older hosts omit the flag to retain window actions.
+
 ## Legacy conversation metadata
 
 `api.connections.importHistory(ownerExtensionId, {sessions, metadata})` accepts a bounded snapshot from a registered owner. It copies session records, drafts, queued tasks and metadata into Rundix's store under an idle lease. Existing keys, duplicate thread IDs and damaged targets are preserved, not overwritten. The result includes imported/unchanged/conflict counts. It does not read the source extension's files or credentials and does not import every VS Code setting or native tab arrangement.

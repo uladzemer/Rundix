@@ -2268,6 +2268,17 @@ function activate(context) {
     }),
   );
   const commands = {
+    openBrowser: async () => {
+      const command = 'workbench.action.browser.open';
+      if (!(await vscode.commands.getCommands(true)).includes(command)) {
+        void vscode.window.showWarningMessage(locale.language === 'ru'
+          ? 'Встроенный браузер недоступен. Обновите настольную версию VS Code.'
+          : 'Integrated Browser is unavailable. Update VS Code for desktop.');
+        return;
+      }
+      // Let VS Code prompt for the address. Never forward editor or command arguments.
+      await vscode.commands.executeCommand(command, { openToSide: true });
+    },
     new: () => create(),
     close: () => {
       const s = target();

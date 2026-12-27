@@ -81,6 +81,19 @@ exports.run = async () => {
     api.select(preserved);
     await require('./queued-session-transfer-host-checks.cjs')({api,starts,turns});
     report.queuedTaskMovesToIndependentSession=true;
+    if ((await vscode.commands.getCommands(true)).includes('workbench.action.browser.open')) {
+      const groups = vscode.window.tabGroups;
+      const before = new Set(groups.all.flatMap(group => group.tabs));
+      const chat = groups.activeTabGroup.activeTab;
+      await vscode.commands.executeCommand('rundix.openBrowser');
+      for (let i = 0; i < 100 && before.has(groups.activeTabGroup.activeTab); i++)
+        await new Promise(resolve => setTimeout(resolve, 30));
+      const browser = groups.activeTabGroup.activeTab;
+      assert.ok(browser && !before.has(browser) && chat && chat.group !== browser.group);
+      assert.ok(chat.group.tabs.includes(chat));
+      report.browserBesideChat = true;
+      await groups.close(browser);
+    }
     report.passed = true;
     report.inheritedAndAppliedToRpc = true;
     report.restoredAndOtherProjectsIsolated = true;

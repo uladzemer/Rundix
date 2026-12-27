@@ -1,5 +1,9 @@
 # Changelog / История изменений
 
+## 0.4.41 — 2026-12-27
+
+- Use the globe in the chat title bar to open VS Code’s integrated browser beside Rundix. Enter the address in VS Code. This command does not grant the agent access to the browser.
+
 ## 0.4.40 — 2026-12-27
 
 - On Windows, when Computer Use cannot find its native pipe, the active chat offers to open the ChatGPT (Codex) desktop app. Keep the app running and start a new Rundix chat after it loads. Rundix does not retry the failed action.

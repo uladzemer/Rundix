@@ -6,6 +6,7 @@
   "extension.description": "Codex CLI in VS Code: chat tabs, images, project context and queued follow-ups. Independent extension with English and Russian UI.",
   "command.close": "Rundix: Close current session",
   "command.new": "Rundix: New tab",
+  "command.openBrowser": "Rundix: Open VS Code Browser to the Side",
   "command.rename": "Rename tab…",
   "command.openLast": "Rundix: Last session",
   "command.reopen": "Rundix: Reopen closed tab",

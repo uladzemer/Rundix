@@ -6,6 +6,7 @@
   "extension.description": "Codex CLI в VS Code: вкладки чатов, изображения, контекст проекта и очередь уточнений. Независимое расширение с русским и английским интерфейсом.",
   "command.close": "Rundix: Закрыть текущую сессию",
   "command.new": "Rundix: Новая вкладка",
+  "command.openBrowser": "Rundix: Открыть браузер VS Code сбоку",
   "command.rename": "Переименовать вкладку…",
   "command.openLast": "Rundix: Последняя сессия",
   "command.reopen": "Rundix: Восстановить закрытую вкладку",

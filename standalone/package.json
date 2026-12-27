@@ -3,7 +3,7 @@
   "displayName": "Rundix",
   "icon": "resources/extension-icon.png",
   "publisher": "local-rundix-tools",
-  "version": "0.4.40",
+  "version": "0.4.41",
   "description": "%extension.description%",
   "categories": [
     "Other"
@@ -34,6 +34,11 @@
   ],
   "contributes": {
     "commands": [
+      {
+        "command": "rundix.openBrowser",
+        "title": "%command.openBrowser%",
+        "icon": "$(globe)"
+      },
       {
         "command": "rundix.close",
         "title": "%command.close%"
@@ -122,6 +127,11 @@
     ],
     "menus": {
       "editor/title": [
+        {
+          "command": "rundix.openBrowser",
+          "when": "activeWebviewPanelId == rundix.session",
+          "group": "navigation@2"
+        },
         {
           "command": "rundix.new",
           "group": "navigation"

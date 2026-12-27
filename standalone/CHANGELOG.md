@@ -1,5 +1,9 @@
 # Changelog / История изменений
 
+## 0.4.44 — 2026-12-27
+
+- Choose a connection for an individual chat without changing the connection used by other chats or MCP. A running turn keeps its original connection.
+
 ## 0.4.43 — 2026-12-27
 
 - Manage VS Code browser tabs from interactive chats. Review each action and inspect captured content before sending it to the model.

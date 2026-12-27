@@ -110,6 +110,7 @@ function commandsSignature() {
     state.account,
     state.chatWidth,
     state.contextDisplay,
+    state.browser,
     state.preflight?.enabled,
   ]);
 }
@@ -1266,6 +1267,8 @@ function open(kind, refresh = true, changeItems = null) {
   const list = el("div", undefined, "command-list");
   target.append(query, list);
   const commands = () => {
+  const mark = value => value == null ? '?' : value ? '✓' : '×';
+  const surface = value => value === false ? '×' : value ? '◐' : '?';
   const m = currentModel(),
     supportsOff = m?.supportedReasoningEfforts.some(
       (o) => o.reasoningEffort === "none",
@@ -1278,6 +1281,13 @@ function open(kind, refresh = true, changeItems = null) {
     ['fast','Fast',WorkbenchI18n.t('Ускоренные ответы; повышенный расход лимитов'),
       toggleRequestId=>send('fast',{enabled:!state.prefs.fast,toggleRequestId}),
       {disabled:!!state.busy || !!state.compacting || !WorkbenchSpeed.fastTier(m),checked:!!state.prefs.fast && !!WorkbenchSpeed.fastTier(m),toggle:true}],
+    ['browser',['VS Code '+mark(state.browser?.ready),'Chrome '+surface(state.browser?.chrome),'Windows '+surface(state.browser?.desktop)].join(' · '),
+      WorkbenchI18n.language==='ru'?'Диагностика подключений':'Connection diagnostics',
+      ()=>send('browserDiagnostics')],
+    ['browser-access',WorkbenchI18n.language==='ru'?'Доступ агента к браузеру VS Code':'Agent access to VS Code browser',
+      WorkbenchI18n.language==='ru'?'Для этого проекта, с подтверждением каждого действия':'This workspace, with confirmation for every action',
+      toggleRequestId=>send('browserAccess',{enabled:!state.browser?.access,toggleRequestId}),
+      {checked:!!state.browser?.access,toggle:true}],
     ['client',WorkbenchI18n.t('Клиент и обновления'),WorkbenchI18n.t('Версия CLI, канал и автоматическое обновление'),()=>open('client')],
     [
       "limits",

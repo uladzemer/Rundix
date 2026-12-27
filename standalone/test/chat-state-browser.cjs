@@ -14,6 +14,8 @@ module.exports=async({browser})=>{
    await page.addStyleTag({content:fs.readFileSync(path.join(__dirname,'../ui/app.css'),'utf8')});
    await page.evaluate(({fixture,saved,light})=>{
     window.fixture=fixture;window.saved=saved;window.calls=[];
+    document.documentElement.style.setProperty('--vscode-editorWidget-background',light?'#f3f3f3':'#252526');
+    document.documentElement.style.setProperty('--vscode-descriptionForeground',light?'#555555':'#cccccc');
     document.documentElement.style.setProperty('--vscode-editor-background',light?'#ffffff':'#1e1e1e');
     document.documentElement.style.setProperty('--vscode-foreground',light?'#333333':'#cccccc');
     window.update=()=>window.dispatchEvent(new MessageEvent('message',{data:{type:'state',data:window.fixture}}));
@@ -119,6 +121,29 @@ module.exports=async({browser})=>{
   assert.equal(await page.$$('.pending-send').then(nodes=>nodes.length),0,'Confirmed message replaces optimistic preview');
   assert.equal(await page.$$('.attachments .image-attachment').then(nodes=>nodes.length),0);
   assert.equal(await page.$eval('.composer textarea',node=>node.value),'');
+  await page.evaluate(()=>{
+    window.fixture.browser={access:true,ready:true,chrome:true,desktop:false};
+    window.update();
+    window.dispatchEvent(new MessageEvent('message',{data:{type:'open',action:'commands'}}));
+  });
+  await page.type('.command-search','/browser');
+  const rows=await page.$$('.command-list .menu-row');
+  assert.equal(rows.length,2);
+  assert.match(await rows[0].evaluate(n=>n.textContent),/VS Code ✓.*Chrome ◐.*Windows ×/);
+  assert.ok(await rows[0].evaluate(n=>n.getBoundingClientRect().right<=innerWidth));
+  await rows[0].click();
+  await rows[1].click();
+  assert.ok(await page.evaluate(()=>window.calls.some(m=>m.action==='browserDiagnostics') &&
+    window.calls.some(m=>m.action==='browserAccess' && m.enabled===false)));
+  const review=require('../ui/browser-review.js').html({contentItems:[{text:'<img src=x> Synthetic'}]},language==='ru','synthetic');
+  await page.goto('about:blank');
+  await page.evaluate(()=>{window.acquireVsCodeApi=()=>({postMessage:value=>window.sent=value});});
+  await page.setContent(review);
+  assert.equal(await page.$('img'),null);
+  await page.click('#deny');
+  assert.equal(await page.evaluate(()=>window.sent),false);
+  await page.click('#allow');
+  assert.equal(await page.evaluate(()=>window.sent),true);
   assert.deepEqual(errors,[]);await page.close();
  }
  console.log('PASS: synthetic RU/EN light/dark narrow/wide draft recreation, history default scope and focus retention.');

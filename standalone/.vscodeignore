@@ -34,6 +34,8 @@
 !runtime/completion-notifications.cjs
 !runtime/computer-use.cjs
 !runtime/browser-preview.cjs
+!runtime/browser-actions.cjs
+!runtime/browser-diagnostics.cjs
 !runtime/notification-settings.cjs
 !runtime/notification-sounds.cjs
 !runtime/store.cjs

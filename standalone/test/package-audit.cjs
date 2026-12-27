@@ -67,6 +67,7 @@ function audit(file) {
     'extension/runtime/session-resume.cjs',
     'extension/runtime/server-connection.cjs',
     'extension/runtime/connection-recovery.cjs',
+    'extension/runtime/browser-actions.cjs','extension/runtime/browser-diagnostics.cjs','extension/ui/browser-review.js',
     'extension/runtime/send-queue.cjs',
     'extension/runtime/question-policy.cjs',
     'extension/runtime/question-answer.cjs',

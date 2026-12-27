@@ -133,7 +133,7 @@ async function connect(deps) {
       }
       const owner=[...deps.sessions.values()].find(s=>s.id===request.params?.threadId);
       if (request.method === 'item/tool/call' && deps.browserPreview && !request.params?.namespace &&
-          request.params?.tool === require('./browser-preview.cjs').name) {
+          [require('./browser-preview.cjs').name,require('./browser-preview.cjs').control.name].includes(request.params?.tool)) {
         void require('./browser-preview.cjs').handle(deps, owner, request, notificationServer).catch(() => {});
         return;
       }

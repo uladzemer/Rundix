@@ -14,6 +14,8 @@ Use the globe in the chat title bar to open VS Code's integrated browser. Shift-
 
 In a new interactive chat in a trusted workspace, ask for a **VS Code browser preview** of an HTTP or HTTPS address. When VS Code's browser tools are available, Rundix asks before opening a fresh agent-shared tab and returning page text and an optional screenshot to the model. Check the address before approving. Pages can redirect or contain private data. Close the tab when done.
 
+Use **/browser** for diagnostics and workspace access. In a new chat, ask to open a public page, click a link, fill a non-sensitive field, select an option by label, scroll, take a screenshot or navigate history. List, select and close only tabs created in this chat. Access resets on disconnect, account change or revocation. Tabs remain open in VS Code. Inspect the exact text and image before sharing. Reject any private data. Pages with frames or detected credentials are blocked. Diagnostics check local Windows processes and CLI tool registration, not live control.
+
 - **Organize conversations:** native editor tabs, history, groups, bookmarks and conversation branches.
 - **Work with code:** streaming responses, Markdown, syntax highlighting and file changes.
 - **Add context:** paste images, attach files and include selected code or IDE context.
@@ -92,6 +94,8 @@ Rundix — независимое расширение, не официальн�
 Кнопка с глобусом в заголовке чата открывает встроенный браузер VS Code. Чтобы открыть веб-ссылку из ответа рядом с чатом, нажмите её с зажатым Shift. Эти действия не передают содержимое страницы в Rundix.
 
 В новом чате доверенного проекта попросите **показать страницу в браузере VS Code** и укажите адрес HTTP или HTTPS. Если инструменты браузера доступны, Rundix запросит подтверждение перед открытием новой вкладки и передачей модели текста страницы и, по запросу, снимка. Вкладка будет доступна агентам VS Code. Проверьте адрес перед подтверждением. Страница может перенаправить вас или содержать личные данные. После работы закройте вкладку.
+
+В **/browser** доступны диагностика и отключение доступа для проекта. В новом чате можно попросить открыть публичную страницу, нажать ссылку, заполнить несекретное поле, выбрать пункт по названию, прокрутить страницу, получить снимок или перейти по истории. Список, переключение и закрытие доступны для вкладок, созданных в этом чате. При отключении, смене аккаунта или отзыве доступа привязка теряется. Сами вкладки остаются в VS Code. Проверьте текст и снимок перед передачей, отклоните отправку личных данных. Страницы с фреймами и обнаруженными секретами блокируются. Диагностика проверяет процессы Windows и регистрацию инструментов CLI. Для проверки управления нужна отдельная команда агенту.
 
 - **Порядок в чатах:** вкладки редактора, история, группы, закладки и ветки разговоров.
 - **Работа с кодом:** потоковые ответы, Markdown, подсветка синтаксиса и просмотр изменений файлов.

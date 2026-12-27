@@ -1,5 +1,10 @@
 # Changelog / История изменений
 
+## 0.4.43 — 2026-12-27
+
+- Manage VS Code browser tabs from interactive chats. Review each action and inspect captured content before sending it to the model.
+- Use /browser to check tools and local processes or disable agent browser access for this workspace.
+
 ## 0.4.42 — 2026-12-27
 
 - Shift-click a web link in an answer to open it beside the chat in VS Code.

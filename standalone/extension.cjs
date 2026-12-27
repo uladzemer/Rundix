@@ -76,6 +76,10 @@ function activate(context) {
   let cliInfo = {version:null,phase:'idle',error:false,managed:false};
   context.subscriptions.push(
     vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration('workbench.browser.enableChatTools')) {
+        browserGeneration++;
+        broadcast();
+      }
       if(event.affectsConfiguration('rundix.chatWidth') ||
         event.affectsConfiguration('rundix.contextDisplay') ||
         event.affectsConfiguration('rundix.controlMotion') ||
@@ -91,26 +95,64 @@ function activate(context) {
         if (host.panel) host.panel.webview.html = html(host.panel.webview);
     }),
   );
-  const core = createSessionCore({
-    browserPreview: {
-      // Tool discovery may still be empty during the very first thread/start.
-      enabled: () => typeof vscode.lm?.invokeTool === 'function' &&
-        vscode.workspace.getConfiguration('workbench.browser').get('enableChatTools') === true,
-      available: screenshot => vscode.lm.tools.some(tool => tool.name === 'open_browser_page') &&
-        (!screenshot || vscode.lm.tools.some(tool => tool.name === 'screenshot_page')),
-      confirm: async (url, screenshot) => {
-        const ru = locale.language === 'ru';
-        const label = ru ? 'Открыть и передать' : 'Open and share';
-        const prompt = ru
-          ? 'Открыть новую вкладку VS Code и передать в чат текст страницы' + (screenshot ? ' и снимок экрана?' : '?')
-          : 'Open a new VS Code tab and share the page text' + (screenshot ? ' and screenshot with this chat?' : ' with this chat?');
-        const note = ru ? 'Страница может перенаправить вас или содержать личные данные. Вкладка будет доступна агентам VS Code.'
-          : 'Pages can redirect or contain private data. The tab will be shared with VS Code agents.';
-        return await vscode.window.showWarningMessage(prompt,{modal:true,detail:url+'\n\n'+note},label) === label;
-      },
-      cancellation: () => new vscode.CancellationTokenSource(),
-      invoke: (name, input, token) => vscode.lm.invokeTool(name, {input}, token),
+  let browserGeneration = 0;
+  let browserAccess = context.workspaceState.get('browserAccess',true);
+  const browserHost = {
+    generation: () => browserGeneration,
+    selection: s => view(s).host?.selection,
+    selected: s => view(s).host?.activeKey === s.key,
+    enabled: () => browserAccess && typeof vscode.lm?.invokeTool === 'function' &&
+      vscode.workspace.getConfiguration('workbench.browser').get('enableChatTools') === true,
+    available: step => {
+      const names = new Set(vscode.lm?.tools?.map(t=>t.name));
+      const required = ['run_playwright_code','read_page'];
+      if (step.screenshot) required.push('screenshot_page');
+      const tool = {click:'click_element',open:'open_browser_page',fill:'type_in_page',
+        back:'navigate_page',forward:'navigate_page',reload:'navigate_page',navigate:'navigate_page'}[step.action];
+      return (!tool || names.has(tool)) && required.every(name=>names.has(name));
     },
+    confirm: async (step,origin) => {
+      const ru = locale.language === 'ru';
+      const label = ru ? 'Выполнить' : 'Run';
+      const action = ru ? ({open:'Открыть',click:'Нажать',fill:'Заполнить',select:'Выбрать',scroll:'Прокрутить',
+        switch:'Переключить',read:'Прочитать',screenshot:'Снять экран',navigate:'Перейти',back:'Назад',
+        forward:'Вперёд',reload:'Обновить',close:'Закрыть'})[step.action] : step.action;
+      const note = ru ? 'Вкладка доступна агентам VS Code. Действие может изменить данные на сайте. Не используйте для входа.'
+        : 'VS Code agents can access this tab. Actions may change site data. Never use for sign-in.';
+      const detail = [step.action !== 'open' && origin,step.url,step.target?.slice(0,500),step.text,step.pixels,
+        step.screenshot && '📷',note].filter(Boolean).join('\n');
+      return await vscode.window.showWarningMessage('Rundix · '+action+'?',{modal:true,detail},label) === label;
+    },
+    review: (data,current) => new Promise(resolve=>{
+      const ru = locale.language === 'ru';
+      const panel = vscode.window.createWebviewPanel('rundix.browserReview',
+        ru?'Rundix · Проверка страницы':'Rundix · Review page',vscode.ViewColumn.Active,
+        {enableScripts:true,localResourceRoots:[]});
+      const end = Date.now()+180000;
+      const timer = setInterval(()=>{if (!current() || Date.now()>end) panel.dispose();},500);
+      panel.onDidDispose(()=>{clearInterval(timer);resolve(false);});
+      panel.webview.onDidReceiveMessage(value=>{
+        resolve(value === true && current());
+        panel.dispose();
+      });
+      panel.webview.html = require('./ui/browser-review.js').html(data,ru,randomBytes(18).toString('base64'));
+    }),
+    failed: () => void vscode.window.showWarningMessage(locale.language==='ru'
+      ? 'Результат не подтверждён. Проверьте вкладку вручную. Страницы с секретами и фреймами блокируются. Откройте диагностику через /browser.'
+      : 'Unconfirmed result. Inspect the tab manually. Secrets and frames are blocked. Open /browser diagnostics.'),
+    cancellation: () => new vscode.CancellationTokenSource(),
+    invoke: (name,input,token) => vscode.lm.invokeTool(name,{input},token),
+  };
+  const diagnostics = new WeakMap();
+  const browserReady = () => vscode.workspace.isTrusted && browserHost.enabled() &&
+    ['open','click','fill','navigate'].every(action=>browserHost.available({action,screenshot:true}));
+  function browserStatus(s) {
+    const info = diagnostics.get(s);
+    const status = info && info.server === core.state.server && info.limitsEpoch === core.state.limitsEpoch ? info.status : {};
+    return {access:browserAccess,ready:browserReady(),...status};
+  }
+  const core = createSessionCore({
+    browserPreview: browserHost,
     paths: { storage: context.globalStorageUri.fsPath },
     settings: (key, fallback, scope) => {
       const config = vscode.workspace.getConfiguration('rundix');
@@ -814,6 +856,7 @@ function activate(context) {
           mcpBridgeRunning:serviceMode?!!serviceClient?.peer && !serviceClient.peer.closed:!!mcpHost.bridge,
           authBusy: core.state.authBusy,
           chatWidth:vscode.workspace.getConfiguration('rundix').get('chatWidth','wide'),
+          browser:browserStatus(s),
           contextDisplay:vscode.workspace.getConfiguration('rundix').get('contextDisplay','percent'),
           controlMotion:vscode.workspace.getConfiguration('rundix').get('controlMotion','auto'),
           activityMotion:vscode.workspace.getConfiguration('rundix').get('activityMotion','auto'),
@@ -1027,6 +1070,7 @@ function activate(context) {
   function select(s, reveal = true) {
     if (!view(s)?.panel) return;
     const host = view(s).host;
+    if (host.activeKey !== s.key) host.selection = Symbol();
     host.activeKey = s.key;
     if (reveal) host.panel.reveal();
     activated(host);
@@ -1123,7 +1167,7 @@ function activate(context) {
     };
     let queue = Promise.resolve();
     async function replyToggle(msg, ok) {
-      if (!['fast', 'settings', 'preferences', 'preflight', 'chatWidth', 'contextDisplay', 'cliSettings'].includes(msg?.action) ||
+      if (!['fast', 'settings', 'preferences', 'preflight', 'chatWidth', 'contextDisplay', 'cliSettings', 'browserAccess'].includes(msg?.action) ||
         typeof msg.sessionKey !== 'string' || msg.sessionKey.length > 128 ||
         typeof msg.toggleRequestId !== 'string' || !/^[\w-]{1,80}$/.test(msg.toggleRequestId)) return;
       const panel = host.panel;
@@ -1367,6 +1411,29 @@ function activate(context) {
       await refreshLimits();
     } else if(msg.action==='models') {
       await connect();await refreshAccount();await refreshCatalog();
+    } else if (msg.action === 'browserAccess' && typeof msg.enabled === 'boolean') {
+      await context.workspaceState.update('browserAccess',msg.enabled);
+      browserAccess = msg.enabled;
+      browserGeneration++;
+      broadcast();
+    } else if (msg.action === 'browserDiagnostics') {
+      const {server,limitsEpoch} = core.state;
+      const localWindows = process.platform === 'win32' && !vscode.env.remoteName;
+      const status = await require('./runtime/browser-diagnostics.cjs').diagnose(server,localWindows);
+      if (server !== core.state.server || limitsEpoch !== core.state.limitsEpoch || !hasChat(s)) return;
+      diagnostics.set(s,{server,limitsEpoch,status});
+      publish(s);
+      const ru = locale.language === 'ru';
+      const mark = value => value == null ? '?' : value ? '✓' : '×';
+      const detail = [
+        mark(browserReady())+' VS Code · workbench.browser.enableChatTools',
+        mark(status.registered)+' Codex · JS tools',
+        mark(status.chrome)+' Chrome · chrome.exe',
+        mark(status.desktop)+' Windows · Codex.exe',
+        ru ? '✓ доступно, × не найдено, ? неизвестно, ◐ запущен процесс. Подключение к конкретной вкладке или рабочему столу не проверено. Для VS Code проверьте доверие проекту и доступ в /browser. Запустите Chrome с расширением Browser и приложение Codex, затем создайте новый чат.'
+          : '✓ available, × missing, ? unknown, ◐ process running. Tab and desktop connections are unverified. Check workspace trust and /browser access. Start Chrome with Browser and the Codex desktop app, then create a new chat.',
+      ].join('\n');
+      void vscode.window.showInformationMessage(ru?'Диагностика подключений':'Connection diagnostics',{modal:true,detail});
     } else if(msg.action==='cliSettings') {
       const config=vscode.workspace.getConfiguration('rundix');
       if(['stable','alpha'].includes(msg.channel))await config.update('cliChannel',msg.channel,vscode.ConfigurationTarget.Global);

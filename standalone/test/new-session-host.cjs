@@ -99,7 +99,7 @@ exports.run = async () => {
         try {
           const host = {invoke:(name,input)=>vscode.lm.invokeTool(name,{input})};
           const url='http://127.0.0.1:'+http.address().port+'/';
-          const result=await require('../runtime/browser-preview.cjs').capture(host,url,true,()=>true);
+          const result=await require('../runtime/browser-actions.cjs').execute(host,{tabs:new Map()},{action:'open',url,screenshot:true},()=>true);
           assert.match(result.contentItems[0].text,/Synthetic/);
           assert.match(result.contentItems[1].imageUrl,/^data:image\/(jpeg|png);base64,/);
           report.previewWithScreenshot=true;

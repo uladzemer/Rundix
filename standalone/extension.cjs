@@ -44,6 +44,16 @@ const { tabTitle } = require("./runtime/titles.cjs");
 const { CompletionNotifications } = require('./runtime/completion-notifications.cjs');
 const { NotificationSettings } = require('./runtime/notification-settings.cjs');
 function activate(context) {
+  async function openBrowser(url) {
+    const command = 'workbench.action.browser.open';
+    if (!(await vscode.commands.getCommands(true)).includes(command)) {
+      void vscode.window.showWarningMessage(locale.language === 'ru'
+        ? 'Встроенный браузер недоступен. Обновите настольную версию VS Code.'
+        : 'Integrated Browser is unavailable. Update VS Code for desktop.');
+      return;
+    }
+    await vscode.commands.executeCommand(command, { openToSide: true, ...(url ? {url} : {}) });
+  }
 
   const languageChoice = () =>
     vscode.workspace.getConfiguration("rundix").get("language", "auto");
@@ -82,6 +92,25 @@ function activate(context) {
     }),
   );
   const core = createSessionCore({
+    browserPreview: {
+      // Tool discovery may still be empty during the very first thread/start.
+      enabled: () => typeof vscode.lm?.invokeTool === 'function' &&
+        vscode.workspace.getConfiguration('workbench.browser').get('enableChatTools') === true,
+      available: screenshot => vscode.lm.tools.some(tool => tool.name === 'open_browser_page') &&
+        (!screenshot || vscode.lm.tools.some(tool => tool.name === 'screenshot_page')),
+      confirm: async (url, screenshot) => {
+        const ru = locale.language === 'ru';
+        const label = ru ? 'Открыть и передать' : 'Open and share';
+        const prompt = ru
+          ? 'Открыть новую вкладку VS Code и передать в чат текст страницы' + (screenshot ? ' и снимок экрана?' : '?')
+          : 'Open a new VS Code tab and share the page text' + (screenshot ? ' and screenshot with this chat?' : ' with this chat?');
+        const note = ru ? 'Страница может перенаправить вас или содержать личные данные. Вкладка будет доступна агентам VS Code.'
+          : 'Pages can redirect or contain private data. The tab will be shared with VS Code agents.';
+        return await vscode.window.showWarningMessage(prompt,{modal:true,detail:url+'\n\n'+note},label) === label;
+      },
+      cancellation: () => new vscode.CancellationTokenSource(),
+      invoke: (name, input, token) => vscode.lm.invokeTool(name, {input}, token),
+    },
     paths: { storage: context.globalStorageUri.fsPath },
     settings: (key, fallback, scope) => {
       const config = vscode.workspace.getConfiguration('rundix');
@@ -218,7 +247,11 @@ function activate(context) {
       // Only links from the shown transcript; files resolve inside the task's project directory.
       const items=[...(record.snapshot?.items || []),...(record.historyItems || [])];
       const target=reference(items,message.itemId,message.href,record.snapshot?.projectDirectory);
-      if(target.url){await vscode.env.openExternal(vscode.Uri.parse(target.url));return;}
+      if(target.url){
+        if(message.beside === true) await openBrowser(target.url);
+        else await vscode.env.openExternal(vscode.Uri.parse(target.url));
+        return;
+      }
       await openFileReference(target);return;
     }
     if(message.action==='older'){
@@ -1982,7 +2015,8 @@ function activate(context) {
       return core.answer(s, msg);
     } else if (msg.action === "openReference") {
       const target = reference(s.items, msg.itemId, msg.href, s.cwd || cwd());
-      if (target.url)
+      if (target.url && msg.beside === true) await openBrowser(target.url);
+      else if (target.url)
         await vscode.env.openExternal(vscode.Uri.parse(target.url));
       else await openFileReference(target);
     } else if (msg.action === "requestUrl") {
@@ -2268,17 +2302,7 @@ function activate(context) {
     }),
   );
   const commands = {
-    openBrowser: async () => {
-      const command = 'workbench.action.browser.open';
-      if (!(await vscode.commands.getCommands(true)).includes(command)) {
-        void vscode.window.showWarningMessage(locale.language === 'ru'
-          ? 'Встроенный браузер недоступен. Обновите настольную версию VS Code.'
-          : 'Integrated Browser is unavailable. Update VS Code for desktop.');
-        return;
-      }
-      // Let VS Code prompt for the address. Never forward editor or command arguments.
-      await vscode.commands.executeCommand(command, { openToSide: true });
-    },
+    openBrowser: () => openBrowser(),
     new: () => create(),
     close: () => {
       const s = target();

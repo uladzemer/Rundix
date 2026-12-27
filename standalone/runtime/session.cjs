@@ -1,5 +1,7 @@
 const locale = require("../ui/i18n.js");
 function itemText(item) {
+  if (item.type === 'dynamicToolCall' && item.tool === 'rundix_browser_preview')
+    return locale.language === 'ru' ? 'Просмотр страницы в VS Code' : 'VS Code browser preview';
   if (item.type === "userMessage") {
     const text=(item.content || [])
       .map((part) => ['image','localImage'].includes(part.type)?'':part.text || part.path || "")

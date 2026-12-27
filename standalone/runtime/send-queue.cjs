@@ -163,6 +163,7 @@ async function send(deps, s, text, attached=s.attachments, options={}) {
   const serviceTier=deps.speed.effectiveTier(selectedModel,selection.fast===true);
   if (!s.id) {
     const result = await deps.server.request("thread/start", {
+      ...require('./browser-preview.cjs').previewOptions(deps, s),
       cwd: s.cwd || deps.cwd(),
       model: selection.model,
       approvalPolicy,

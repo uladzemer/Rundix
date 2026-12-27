@@ -1,5 +1,10 @@
 # Changelog / История изменений
 
+## 0.4.42 — 2026-12-27
+
+- Shift-click a web link in an answer to open it beside the chat in VS Code.
+- New interactive chats can request a fresh VS Code browser preview when browser tools are available. Each request asks before opening a page and sharing its text and optional screenshot with the model. The new tab is shared with VS Code agents. Existing tabs are left alone.
+
 ## 0.4.41 — 2026-12-27
 
 - Use the globe in the chat title bar to open VS Code’s integrated browser beside Rundix. Enter the address in VS Code. This command does not grant the agent access to the browser.

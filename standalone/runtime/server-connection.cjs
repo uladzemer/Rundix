@@ -132,6 +132,11 @@ async function connect(deps) {
         return;
       }
       const owner=[...deps.sessions.values()].find(s=>s.id===request.params?.threadId);
+      if (request.method === 'item/tool/call' && deps.browserPreview && !request.params?.namespace &&
+          request.params?.tool === require('./browser-preview.cjs').name) {
+        void require('./browser-preview.cjs').handle(deps, owner, request, notificationServer).catch(() => {});
+        return;
+      }
       if(deps.preflight.preparing(owner?.preflight) && request.method!=='item/tool/requestUserInput'){
         deps.server.respond(request.id,null,{code:-32600,message:'Task preparation does not grant tool approvals.'});
         return;

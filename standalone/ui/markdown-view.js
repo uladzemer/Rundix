@@ -70,10 +70,12 @@ class WorkbenchMarkdownView {
           link.textContent = "";
           if (!/^(?:javascript|data|command|vbscript):/i.test(href)) {
             link.href = "#";
-            link.title = href;
+            const web = /^https?:\/\//i.test(href);
+            link.title = href + (web ? '\n' + (WorkbenchI18n.language === 'ru'
+              ? 'Shift + щелчок — открыть в VS Code сбоку' : 'Shift + click to open beside the chat in VS Code') : '');
             link.onclick = (event) => {
               event.preventDefault();
-              this.send("openReference", { itemId: item.id, href });
+              this.send("openReference", { itemId: item.id, href, ...(web && event.shiftKey ? {beside:true} : {}) });
             };
           }
           append(link);

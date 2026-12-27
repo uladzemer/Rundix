@@ -33,6 +33,7 @@
 !runtime/session.cjs
 !runtime/completion-notifications.cjs
 !runtime/computer-use.cjs
+!runtime/browser-preview.cjs
 !runtime/notification-settings.cjs
 !runtime/notification-sounds.cjs
 !runtime/store.cjs

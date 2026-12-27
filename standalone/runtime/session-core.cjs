@@ -50,6 +50,7 @@ function createSessionCore(host) {
     treeEvents: { fire: () => host.events.treeChanged() },
     notify: message => host.events.notify(message),
     offerComputerUse: host.events.offerComputerUse,
+    browserPreview: host.browserPreview,
     completionNotifications: { dispatch: completion => host.events.completed(completion) },
     projectFiles: { clear: () => host.clearProjectFiles() },
     resolveCli: host.resolveCli, checkCliUpdates: host.checkCliUpdates,

@@ -92,6 +92,19 @@ exports.run = async () => {
       assert.ok(browser && !before.has(browser) && chat && chat.group !== browser.group);
       assert.ok(chat.group.tabs.includes(chat));
       report.browserBesideChat = true;
+      if (vscode.lm.tools.some(t=>t.name==='open_browser_page')) {
+        assert.equal(starts[0].dynamicTools[0].name,'rundix_browser_preview');
+        const http = require('node:http').createServer((req,res)=>res.end('<h1>Synthetic</h1>'));
+        await new Promise(resolve=>http.listen(0,'127.0.0.1',resolve));
+        try {
+          const host = {invoke:(name,input)=>vscode.lm.invokeTool(name,{input})};
+          const url='http://127.0.0.1:'+http.address().port+'/';
+          const result=await require('../runtime/browser-preview.cjs').capture(host,url,true,()=>true);
+          assert.match(result.contentItems[0].text,/Synthetic/);
+          assert.match(result.contentItems[1].imageUrl,/^data:image\/(jpeg|png);base64,/);
+          report.previewWithScreenshot=true;
+        } finally { http.close(); }
+      }
       await groups.close(browser);
     }
     report.passed = true;

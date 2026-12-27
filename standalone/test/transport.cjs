@@ -90,6 +90,7 @@ async function hostCwdChecks(){
 }
 (async()=>{
  require('./computer-use.cjs')();
+ await require('./browser-preview.cjs')();
  await delayedExitChecks();
  await brokenStreamChecks();
  await hostCwdChecks();

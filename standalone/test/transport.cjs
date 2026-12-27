@@ -89,6 +89,7 @@ async function hostCwdChecks(){
  }
 }
 (async()=>{
+ require('./computer-use.cjs')();
  await delayedExitChecks();
  await brokenStreamChecks();
  await hostCwdChecks();

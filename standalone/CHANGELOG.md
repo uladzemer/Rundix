@@ -1,5 +1,9 @@
 # Changelog / История изменений
 
+## 0.4.40 — 2026-12-27
+
+- On Windows, when Computer Use cannot find its native pipe, the active chat offers to open the ChatGPT (Codex) desktop app. Keep the app running and start a new Rundix chat after it loads. Rundix does not retry the failed action.
+
 ## 0.4.39 — 2026-12-23
 
 - A task or message no longer stops when an account change leaves the model list empty for a moment. The list is read again, and if it is still missing, an MCP task returns to the queue. These repeats are bounded: if the chat or model list stays unreadable, the task or automatic continuation stops and keeps its unsent input.

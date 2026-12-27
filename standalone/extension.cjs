@@ -98,6 +98,22 @@ function activate(context) {
       changed: () => broadcast(), sessionChanged: s => publish(s),
       treeChanged: () => treeEvents.fire(),
       notify: message => { void vscode.window.showWarningMessage(message); },
+      offerComputerUse: process.platform === 'win32' && !vscode.env.remoteName ? async current => {
+        const ru = locale.language === 'ru';
+        const open = ru ? 'Открыть приложение' : 'Open desktop app';
+        const choice = await vscode.window.showWarningMessage(ru
+          ? 'Управление ПК недоступно. Откройте приложение ChatGPT (Codex), дождитесь загрузки и начните новый чат Rundix. Оставьте приложение открытым.'
+          : 'Computer Use is unavailable. Open the ChatGPT (Codex) desktop app, wait for it to load, then start a new Rundix chat. Keep the app running.', open);
+        if (choice !== open || !current()) return;
+        // Use the registered Windows app without passing a workspace or any tool output.
+        const explorer = path.join(process.env.SystemRoot, 'explorer.exe');
+        require('node:child_process').execFile(explorer, ['shell:AppsFolder\\OpenAI.Codex_2p2nqsd0c76g0!App'],
+          { windowsHide: true, timeout: 10000 }, error => {
+            if (error && current()) void vscode.window.showWarningMessage(ru
+              ? 'Если приложение ChatGPT (Codex) не открылось, запустите его через меню «Пуск».'
+              : 'If ChatGPT (Codex) did not open, launch it from the Start menu.');
+          });
+      } : undefined,
       completed: completion => completionNotifications.dispatch(completion),
     },
     hasChat, isActive: s => isActive(s), activeSession: () => target(),

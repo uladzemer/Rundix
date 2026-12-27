@@ -198,6 +198,7 @@ function notifySessions(deps, message) {
         if(s.preflight?.enabled && message.method==='turn/completed' && message.params?.turn?.id!==s.turnId)continue;
         if (deps.notification(s, message)) {
           deps.turnDiagnostics?.observe(s,message,deps.server);
+          require('./computer-use.cjs').offerRecovery(deps,s,message);
           if(message.method==='item/completed' && message.params?.item?.type==='userMessage'){
             deps.questionRecords.restore(s);
           }

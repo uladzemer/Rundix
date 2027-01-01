@@ -15,9 +15,9 @@ function safeOutcome(value){
     fast:value?.fast===true,status:['completed','failed','interrupted'].includes(value?.status)?value.status:'failed',
     category:known.has(value?.category)||value?.category==='none'?value.category:'other',elapsedSeconds:number('elapsedSeconds',86400)};
 }
-function createTurnDiagnostics({now=Date.now,write}){
+function createTurnDiagnostics({now=Date.now,write,accounts=new Map(),models=new Map()}){
   let active=new WeakMap(),previous=null,sequence=0,generation=0;
-  const accounts=new Map(),models=new Map(),closed=new WeakSet();
+  const closed=new WeakSet();
   const alias=(map,key)=>{
     if(typeof key!=='string' || !key)return 0;
     if(map.has(key))return map.get(key);

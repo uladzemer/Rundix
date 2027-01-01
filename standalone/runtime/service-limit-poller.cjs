@@ -17,10 +17,15 @@ function createLimitPoller({host, pollMs = 15000, recheckMs = 120000, now = Date
     lastProbeAt = now();
     inFlight = true;
     const release=host.mcp.tasks.holdTask?.(due);
+    let lane=null;
     try {
-      await host.core.connect();
-      if (host.provider.cli?.needsAuthentication) await host.provider.authenticate();
-      const result = await host.provider.prepareTurn({taskId:due.taskId, spaceId:due.space,
+      lane=host.reserveLane ? await host.reserveLane(due) : {core:host.core,provider:host.provider,release(){}};
+      const {core,provider}=lane;
+      await core.connect();
+      if (provider.cli?.needsAuthentication) await provider.authenticate();
+      // Cancelled meanwhile: its wait must not start again in another process.
+      if (due.state !== 'waiting_limit' || due.cancelRequested) return;
+      const result = await provider.prepareTurn({taskId:due.taskId, spaceId:due.space,
         attemptId:randomUUID(), waitId:due.waitId}, {mode:'probe'});
       if (closed) return;
       connectionBackoff = pollMs;
@@ -55,6 +60,8 @@ function createLimitPoller({host, pollMs = 15000, recheckMs = 120000, now = Date
       }
     } catch (error) {
       if (closed) return;
+      // Every process is busy: nothing was learned about the connection.
+      if(!lane && error.connectionOccupied){due.nextCheckAt=now()+pollMs;return;}
       const permanent=error.providerOutcome || ['AUTH_REQUIRED','AUTH_REVOKED','STORE_UNAVAILABLE','CLIENT_REQUIRED','PLATFORM_UNSUPPORTED','MIRROR_BUSY','PROVIDER_CONFIG_INVALID','PROVIDER_NOT_CONFIGURED','PROVIDER_INCOMPATIBLE','PROVIDER_PROTOCOL_INVALID'].includes(error.code);
       if(!permanent) {
         // A failed probe carries no new quota information. Keep each task's
@@ -68,10 +75,10 @@ function createLimitPoller({host, pollMs = 15000, recheckMs = 120000, now = Date
         task.state='error';task.waitingLimit=null;task.error='action_required: Open companion connection settings and reconnect.';
         task.recoveryRequired=false;host.mcp.tasks.release(task);host.mcp.tasks.save(task);
         const releaseTask=host.mcp.tasks.holdTask?.(task);
-        try {await host.provider.cancelWait?.({waitId:task.waitId,taskId:task.taskId,spaceId:task.space});} catch {}
+        try {await (host.cancelWait ? host.cancelWait(task) : host.provider.cancelWait?.({waitId:task.waitId,taskId:task.taskId,spaceId:task.space}));} catch {}
         finally {releaseTask?.();}
       }
-    } finally {inFlight = false;release?.();}
+    } finally {lane?.release();inFlight = false;release?.();}
   }
   const timer = setInterval(() => {void tick();}, pollMs); timer.unref?.();
   const wake = () => {

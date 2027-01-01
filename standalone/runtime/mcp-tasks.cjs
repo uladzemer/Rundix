@@ -709,7 +709,8 @@ class McpTasks {
         inputRecovery.requeue(task,error.refusedInputAttemptId);
         if(this.serviceRecovery)task.queuedRecoveryInput=true;
         task.state='queued';task.recoveryRequired=false;task.progress=error.serviceReadiness ? error.progress : 'Waiting to start: the connection is busy with another turn';
-        task.blockedUntil=Date.now()+5000;directories.release(this.directoryStore,task.projectDirectory,task.taskId);this.save(task);return;
+        // A sign-in by a neighbour takes seconds.
+        task.blockedUntil=Date.now()+(error.connectionOccupied==='lease'?1000:5000);directories.release(this.directoryStore,task.projectDirectory,task.taskId);this.save(task);return;
       }
       if(error?.notSent || error?.retryable){
         retainInput();

@@ -28,7 +28,8 @@ async function scenario(parallel, transient=false) {
       assert.equal(done.report.result,'Synthetic success');
     }
     assert.equal(data.children.length,2,'Racing tasks share one provider and one ephemeral CLI');
-    if(transient)assert.equal(attempts,2,'Only a definite pre-dispatch bootstrap is retried');
+    // The refused start, then one start that asks for capabilities and one that connects.
+    if(transient)assert.equal(attempts,3,'Only a definite pre-dispatch bootstrap is retried');
   }finally{await host?.dispose({force:true});await data.close();fs.rmSync(root,{recursive:true,force:true});}
 }
 // Codex can refuse account/read while its own sign-in is still settling.
@@ -185,7 +186,7 @@ async function boundedFailure(code,{recover=false,expire=false,hang=false}={}){
       }
       await tasks.idle();
       if(task.state==='error')break;
-      if(recover && attempts===2){
+      if(recover && attempts>1){
         const deadline=Date.now()+10000;
         while(task.state==='running' && Date.now()<deadline){await new Promise(resolve=>setTimeout(resolve,20));await tasks.tick();}
         assert.equal(task.state,'completed');break;
@@ -193,7 +194,7 @@ async function boundedFailure(code,{recover=false,expire=false,hang=false}={}){
       assert.equal(task.state,'queued');assert.equal(task.progress,progress);
       assert.equal(task.serviceReadiness.attempts,i+1,'Retry count is durable in the task checkpoint');
     }
-    if(recover){assert.equal(attempts,2);assert.equal(task.serviceReadiness,undefined);}
+    if(recover){assert.equal(attempts,3,'The refused start, one for capabilities and one that connects');assert.equal(task.serviceReadiness,undefined);}
     else{
       assert.equal(task.state,'error');assert.match(task.error,/action_required/);
       assert.equal(task.recoveryRequired,false);assert.equal(task.needsReconcile,false);

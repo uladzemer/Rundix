@@ -1,5 +1,10 @@
 # Changelog / История изменений
 
+## 0.4.46 — 2027-01-01
+
+- Service mode: each parallel task gets its own Codex process and sign-in when the companion connection supports it. A limit or a lost sign-in of one task changes the account of that task only; the others keep running. With fewer free accounts than tasks, tasks share an account.
+- Extra processes start on demand and close after two minutes without work. With an older companion connection the service works as before.
+
 ## 0.4.45 — 2027-01-01
 
 - Service mode: several parallel tasks no longer stop with "Open companion connection settings and reconnect" after an account change. Tasks start one at a time; waiting for a neighbour was counted as a failed connection, so the fourth and later tasks could stop after three waits or two minutes. Now only real connection failures are counted.

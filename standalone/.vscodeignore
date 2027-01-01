@@ -99,6 +99,7 @@
 !runtime/service-provider-contract.cjs
 !runtime/service-provider.cjs
 !runtime/service-headless-host.cjs
+!runtime/service-lanes.cjs
 !runtime/service-readiness.cjs
 !runtime/task-recovery.cjs
 !runtime/service-task-status.cjs

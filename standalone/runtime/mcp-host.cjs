@@ -12,7 +12,9 @@ function createMcpHost({core, storageRoot, settings=()=>undefined, trusted=()=>f
   clock={setTimeout, clearTimeout}, ui={}, version, transport=bridgeTransport,
   spaceOf=task=>task.space, taskFilter=()=>true, taskOptions={}, decorateAdapter=adapter=>adapter,
   modelDefaults=()=>readDefaults(settings)}) {
-  const {sessions, store, connections, threadReleases, turnLeases} = core;
+  const {sessions, store, connections, threadReleases} = core;
+  // Every chat belongs to one connection; in a window MCP chats always use the shared one.
+  const coreOf=s=>core.chats?.current?.(s) || core;
   let tasks=null, bridge=null, lease=null, starting=null, launcher=null;
   const hasCurrentCatalog=()=>{
     const {server,activeConnection,catalog,connectionStarting}=core.state;
@@ -22,26 +24,28 @@ function createMcpHost({core, storageRoot, settings=()=>undefined, trusted=()=>f
   const adapter=executor({connections,sessions,store,
     create:saved=>ui.openChat ? ui.openChat(saved) : core.createSession({key:saved.key,saved}),
     hasChat:ui.hasChat || (()=>false), closeTab:ui.closeTab, closeSavedTab:ui.closeSavedTab,
-    send:(...args)=>core.send(...args), resume:(...args)=>core.resume(...args),
+    send:(...args)=>core.send(...args), resume:(s,...args)=>coreOf(s).resume(s,...args),
     recoverAccount:connection=>core.recoverAccount(connection),
     handle:(s,msg)=>{
       // Match editor handle(): session actions dismiss the previous error before dispatch.
       s.error=null;
-      if(msg.action==='stop')return core.stop(s);
-      if(msg.action==='answer')return core.answer(s,msg);
-      if(msg.action==='answerAsync')return core.answerAsync(s,msg);
+      if(msg.action==='stop')return coreOf(s).stop(s);
+      if(msg.action==='answer')return coreOf(s).answer(s,msg);
+      if(msg.action==='answerAsync')return coreOf(s).answerAsync(s,msg);
       throw Error('Unsupported MCP session action.');
     },
-    pending:core.pendingRequests, save:(...args)=>core.save(...args),
+    pending:core.allPendingRequests || core.pendingRequests, save:(s,...args)=>coreOf(s).save(s,...args),
     alive:()=>!core.state.disposed && !!bridge,
     releases:threadReleases,
-    client:()=>{
-      if(!core.state.activeConnection || !core.state.server)return null;
-      connections.assertCurrent(core.state.activeConnection);return core.state.server;
+    client:s=>{
+      const {activeConnection,server}=coreOf(s).state;
+      if(!activeConnection || !server)return null;
+      connections.assertCurrent({...activeConnection,...(coreOf(s)===core?{}:{provider:null})});return server;
     },
     accessMode:()=>settings('mcpAccessMode') || 'workspace', sent:ui.sent,
     modelDefaults,
     retainTurn(s,task){
+      const {turnLeases}=coreOf(s);
       if(turnLeases.has(s.id))return;
       const unlockDirectory=directories.acquire(store,s.cwd,task.taskId);
       let unlockSession;

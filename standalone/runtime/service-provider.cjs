@@ -4,7 +4,7 @@ const path = require('node:path');
 const {randomUUID} = require('node:crypto');
 const {ProviderPeer, rpcError} = require('./service-provider-rpc.cjs');
 const {readProviderConfigAsync, configLocation, boundedRead, digest, actionRequired} = require('./service-provider-config.cjs');
-const {DEADLINES, CAPABILITIES, helloParams, callbackOwner, UNAVAILABLE_CODES, equal, knownOutcome} = require('./service-provider-contract.cjs');
+const {DEADLINES, CAPABILITIES, SEPARATE_SIGN_INS, helloParams, callbackOwner, UNAVAILABLE_CODES, equal, knownOutcome} = require('./service-provider-contract.cjs');
 const {ServiceAppServer} = require('./service-cli.cjs');
 
 const isObject = value => value && typeof value === 'object' && !Array.isArray(value);
@@ -37,6 +37,7 @@ class ServiceProvider extends EventEmitter {
   #reconnectingGeneration = null;
   #dispatchAuthorization = null;
   #limitBinding = null;
+  #separate = null; #signInKey = null;
   #launching = false;
   #handoverActivity = 0;
   #recovery=null; #retryTimer=null; #attempts=0; #healthySince=null; #childExit=null; #exited=new Set(); #cliRestarting=null;
@@ -51,6 +52,12 @@ class ServiceProvider extends EventEmitter {
   }
   get cli() { return this.#cli; }
   get activeTurns() { return this.#turns.size; }
+  get turnTasks() { return [...this.#turns.values()].map(grant => grant.taskId); }
+  ownsWait(waitId) { return this.#waits.has(waitId); }
+  // null until the first process has answered.
+  get separateSignIns() { return this.#separate; }
+  // Opaque: equal keys mean the same account, nothing else is known about it here.
+  get usedSignIn() { return this.#turns.size || this.#preparing ? this.#signInKey : null; }
   get busy() { return !!this.#recovery || this.#launching || this.#parents.size > 0 || this.#turns.size > 0 || !!this.#idle || !!this.#configurationPending; }
   // Busy with work that ends by itself. A turn whose start was never confirmed may not.
   get occupied() {
@@ -95,6 +102,7 @@ class ServiceProvider extends EventEmitter {
       if (!isObject(result) || result.version?.major !== 2 || result.version?.minor !== 0 ||
           result.providerId !== this.#config.provider.id || result.providerVersion !== this.#config.provider.version ||
           !Array.isArray(result.capabilities) || !CAPABILITIES.every(name => result.capabilities.includes(name))) throw actionRequired('PROVIDER_INCOMPATIBLE');
+      this.#separate = result.capabilities.includes(SEPARATE_SIGN_INS);
       this.#healthySince=(this.#options.now || Date.now)();clearTimeout(this.#retryTimer);this.#retryTimer=null;
       return this;
     })().catch(error => { this.#lose(); throw error?.reason === 'action_required' ? error : actionRequired('PROVIDER_UNAVAILABLE'); })
@@ -279,6 +287,7 @@ class ServiceProvider extends EventEmitter {
     if (this.#idle || !this.#account || !this.#cli?.authenticated || !equal(identity(this.#account.binding), identity(this.#cli.binding))) return;
     this.#cli.useAccountGrant({...this.#account, ...identity(this.#account.binding)});
   }
+  #apart() { return this.#separate ? {avoidSignIns:[...new Set(this.#options.neighbours?.() || [])].slice(0, 16)} : {}; }
   async #call(method, params, {fence = this.#cli?.fence || this.authority, idle = null, transaction = null, timeoutMs, selection = false} = {}) {
     this.#handoverActivity++;
     const budget = Math.min(timeoutMs ?? DEADLINES[method], DEADLINES[method]);
@@ -298,6 +307,10 @@ class ServiceProvider extends EventEmitter {
       const outcomes = {authenticate:['authenticated', 'unavailable'], prepareTurn:['ready', 'waitUntil', 'needsDecision', 'unavailable'],
         handleRequest:['cliResponse', 'unavailable'], cancelWait:['cancelled'], configureByClient:['configured', 'pending', 'unavailable'], dispose:['disposed']};
       if (outcomes[method] && !outcomes[method].includes(result.kind)) throw actionRequired('PROVIDER_PROTOCOL_INVALID');
+      if (result.signInKey !== undefined) {
+        if (!this.#separate || typeof result.signInKey !== 'string' || !result.signInKey || result.signInKey.length > 128) throw actionRequired('PROVIDER_PROTOCOL_INVALID');
+        this.#signInKey = result.signInKey;
+      }
       if (method === 'configureByClient') {
         if (result.kind === 'pending') {
           if (typeof result.operationId !== 'string' || !result.operationId || result.operationId.length > 128) throw actionRequired('PROVIDER_PROTOCOL_INVALID');
@@ -421,7 +434,7 @@ class ServiceProvider extends EventEmitter {
       // The transport may already have replaced the CLI before authentication.
       // Only the first login of a replacement generation is a reconnect.
       const authTrigger = cli.replacedGeneration && cli.binding.accountRevision === 0 ? 'reconnect' : trigger;
-      return this.#call('authenticate', {appServerId:cli.binding.appServerId, trigger:authTrigger}, {idle, transaction, fence:transaction.fence});
+      return this.#call('authenticate', {appServerId:cli.binding.appServerId, trigger:authTrigger, ...this.#apart()}, {idle, transaction, fence:transaction.fence});
     })().finally(() => {
       if (this.#authenticating === authentication) this.#authenticating = null;
     });
@@ -448,7 +461,7 @@ class ServiceProvider extends EventEmitter {
       const fence = {...base, admission:{selectionRevision:this.#selectionRevision}};
       // The transaction's binding is checked separately; admission belongs only
       // to the prepare envelope, never active-turn refresh.
-      const result = await this.#call('prepareTurn', {...task, waitId, mode, interactiveClientAvailable:false}, {fence, idle, transaction, selection:true,timeoutMs});
+      const result = await this.#call('prepareTurn', {...task, waitId, mode, interactiveClientAvailable:false, ...this.#apart()}, {fence, idle, transaction, selection:true,timeoutMs});
       if (!this.#waits.has(waitId)) return {kind:'cancelled', waitId};
       if (result.kind === 'ready') {
         if (result.accountRevision !== this.#account?.binding.accountRevision || result.authGrantId !== this.#account?.leaseId ||

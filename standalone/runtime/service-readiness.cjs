@@ -2,7 +2,7 @@ const {AsyncLocalStorage}=require('node:async_hooks');
 const {overtaken}=require('./task-recovery.cjs');
 const scope=new AsyncLocalStorage();
 // The sign-in lease is held for seconds; about 15 minutes of refusals means it was never released.
-const MAX_ATTEMPTS=3, BUDGET_MS=120000, MAX_LEASE_WAITS=180;
+const MAX_ATTEMPTS=3, BUDGET_MS=120000, MAX_LEASE_WAITS=900;
 const progress='Waiting for the Codex connection to become ready';
 function exhausted(){return Object.assign(Error('Open companion connection settings and reconnect.'),{
   code:'SERVICE_READINESS_EXHAUSTED',reason:'action_required',notSent:true,deliveryUncertain:false,retryable:false});}

@@ -27,7 +27,7 @@ function createSessionCore(host, scope) {
     accountStatusRequest: null, cliPrepared: null, disposed: false,
     catalogRequest: null, catalogUpdatedAt: 0, accountReadRevision: 0, accountRequestEpoch: 0,
   };
-  const sessions = scope?.sessions || new Map(), pendingRequests = new Map(), threadReleases = new Map(), turnLeases = new Map();
+  const sessions = scope?.sessions || new Map(), pendingRequests = new Map(), threadReleases = scope?.threadReleases || new Map(), turnLeases = new Map();
   const store = scope?.store || new SessionStore(path.join(host.paths.storage, 'sessions-v1'));
   const library = scope?.library || new SessionLibrary(host.workspaceState, store);
   const connections = scope?.connections || new Connections({ store, activateOwner: host.activateConnectionOwner });
@@ -101,7 +101,7 @@ function createSessionCore(host, scope) {
   const { connect, save } = operations;
   deps.capacityRecovery=require('./model-capacity.cjs').createCapacityRecovery(deps);
   deps.limitRecovery=require('./limit-recovery.cjs').createLimitRecovery(deps);
-  deps.turnDiagnostics=require('./turn-diagnostics.cjs').createTurnDiagnostics({now:()=>clock.now(),
+  deps.turnDiagnostics=require('./turn-diagnostics.cjs').createTurnDiagnostics({now:()=>clock.now(),...host.turnAliases,
     write:value=>host.turnDiagnostic?host.turnDiagnostic(value):host.logger('[turn diagnostic] '+JSON.stringify(value))});
   let nextDraft = 1;
   function createSession({ key = randomUUID(), saved = store.session(key) || host.workspaceState.get('session:' + key) || {}, inherited = {} } = {}) {

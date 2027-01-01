@@ -127,7 +127,7 @@ function executor({connections,sessions,store,create,send,resume,recoverAccount,
       if(releases.has(id))return releases.get(id);
       const matching=[...sessions.values()].filter(s=>s.id===id);
       if(matching.some(s=>s.busy || s.sendingTask || s.loading || s.compacting || s.followUpSending || s.asyncQuestionSending || s.modeChange) || adapter.pending(task).length)return;
-      const server=client();
+      const server=client({key:task.sessionKey});
       if(!server)return;
       // Visible tabs render cached items. Keep them intact; the next use resumes before sending.
       // Mark unloaded even on failure: a timeout may have hidden a successful unsubscribe.

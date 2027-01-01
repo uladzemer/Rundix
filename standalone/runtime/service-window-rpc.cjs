@@ -27,10 +27,10 @@ function windowBinding(binding) {
   return {bindingId:randomUUID(), windowId:binding.windowId, folders, spaces};
 }
 
-function createWindowRpc({generation, tasks,core,migration,retire}) {
+function createWindowRpc({generation, tasks,core,reader=core,sessions:allSessions=()=>core()?.sessions,migration,retire}) {
   const peers = new Set(), revisions = new Map(), chatRevisions=new Map();
   function activeTask() {
-    const executor = tasks(), records = executor?.tasks, sessions = core()?.sessions;
+    const executor = tasks(), records = executor?.tasks, sessions = allSessions();
     if (!records || !sessions) return;
     for (const task of records.values()) {
       if (task.recoveryRequired || task.needsReconcile || task.state === 'running' || task.state === 'waiting_approval' ||
@@ -150,9 +150,9 @@ function createWindowRpc({generation, tasks,core,migration,retire}) {
       }
       const task=tasks().get(params.taskId);
       if(method==='chat.unsubscribe'){if(peer.chats.delete(task.taskId))changed(task.space);return {unsubscribed:true};}
-      if(method==='chat.history')return tasks().duringTask(task,()=>require('./service-task-chat.cjs').history({core:core(),tasks:tasks(),task,cursor:params.cursor}));
+      if(method==='chat.history')return tasks().duringTask(task,async()=>require('./service-task-chat.cjs').history({core:await reader(task),tasks:tasks(),task,cursor:params.cursor}));
       if(method==='chat.open' && task.closedAt){delete task.closedAt;tasks().save(task);}
-      const result=require('./service-task-chat.cjs').snapshot({core:core(),tasks:tasks(),task,generation,revision:chatRevisions.get(task.taskId) || 0});
+      const result=require('./service-task-chat.cjs').snapshot({core:core(task),tasks:tasks(),task,generation,revision:chatRevisions.get(task.taskId) || 0});
       if(!peer.chats.has(task.taskId)){peer.chats.set(task.taskId,task.space);changed(task.space);}
       return result;
     }

@@ -64,7 +64,8 @@ function createTaskRpc({providerOptions = {}} = {}) {
     archiveChanged:space=>windows?.changed(space),chatSubscribed:id=>!!windows?.chatWindows(id),
     attach:(value, generation,legacy,retireService) => {
       host = value; retire = retireService;
-      windows = createWindowRpc({generation, tasks:() => host.mcp.tasks,core:()=>host.core,migration:legacy,retire:!!retire});
+      windows = createWindowRpc({generation, tasks:() => host.mcp.tasks,core:task=>task && host.coreOf ? host.coreOf(task) : host.core,
+        reader:task=>host.readerOf ? host.readerOf(task) : host.core, sessions:()=>host.sessions || host.core?.sessions,migration:legacy,retire:!!retire});
     },
     stop:() => {stopping = true;}, resume:()=>{stopping=false;},
     getHandlerTimeoutMs(method, params) {return method === 'task.call' ? budget(params?.name, params?.arguments) : 12000;}};

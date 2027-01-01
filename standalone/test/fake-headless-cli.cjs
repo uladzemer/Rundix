@@ -22,6 +22,29 @@ function readThread(id){
     threads.set(id,thread);persist(thread);return thread;
   }catch{}
 }
+// Turns controlled per account: hold, complete, limit, question or crash. The log
+// also shows a turn started on a copy of the chat older than the saved one.
+const accountTurns=process.env.RUNDIX_SYNTHETIC_ACCOUNT_TURNS, turnLog=process.env.RUNDIX_SYNTHETIC_TURN_LOG;
+function controlled(thread,turn,input,stale){
+  fs.appendFileSync(turnLog,JSON.stringify({pid:process.pid,account,threadId:thread.id,turnId:turn.id,stale,
+    text:input.filter(item=>item.type==='text').map(item=>item.text).join(' ')})+'\n');
+  const usedAccount=account;
+  const timer=setInterval(()=>{
+    if(turn.status!=='inProgress')return clearInterval(timer);
+    let action;try{const policy=JSON.parse(fs.readFileSync(accountTurns,'utf8'));action=policy[usedAccount] || policy.default;}catch{return;}
+    if(action==='hold')return;
+    clearInterval(timer);
+    if(action==='crash')return process.exit(3);
+    if(action==='complete')return complete(thread,turn);
+    if(action==='question'){
+      const id='synthetic-question-'+turn.id;pendingQuestions.set(id,{thread,turn});
+      return output({id,method:'item/commandExecution/requestApproval',params:{threadId:thread.id,turnId:turn.id,itemId:'synthetic-operation',command:'synthetic-check',availableDecisions:['accept','decline']}});
+    }
+    turn.status='failed';turn.error={message:'Synthetic usage limit',codexErrorInfo:'usageLimitExceeded'};persist(thread);
+    output({method:'error',params:{threadId:thread.id,turnId:turn.id,error:turn.error,willRetry:false}});
+    output({method:'turn/completed',params:{threadId:thread.id,turn:{...turn}}});
+  },15);
+}
 let heldRead = null;
 const output = message => process.stdout.write(JSON.stringify(message) + '\n');
 const pendingQuestions=new Map();
@@ -115,6 +138,9 @@ readline.createInterface({input:process.stdin}).on('line', line => {
     const dispatchGate=process.env.RUNDIX_SYNTHETIC_DISPATCH_GATE;
     const gate=dispatchGate && fs.existsSync(dispatchGate) ? fs.readFileSync(dispatchGate,'utf8') : null;
     if(gate==='waiting'){fs.writeFileSync(dispatchGate,'received');return;}
+    let savedTurns=0;
+    if(accountTurns)try{savedTurns=JSON.parse(fs.readFileSync(path.join(rolloutRoot,thread.id+'.json'),'utf8')).turns.length;}catch{}
+    const stale=savedTurns>thread.turns.length;
     const turn = {id:'synthetic-turn-' + instance + '-' + ++turnSequence, status:'inProgress'}; thread.turns.push(turn);persist(thread);
     if(gate==='late'){
       const reply=()=>{
@@ -126,6 +152,7 @@ readline.createInterface({input:process.stdin}).on('line', line => {
     }
     else if(gate!=='deliver')output({id:message.id, result:{turn}});
     output({method:'turn/started', params:{threadId:thread.id, turn:{...turn}}});
+    if(accountTurns){controlled(thread,turn,params.input || [],stale);return;}
     if(gate==='ack' || gate==='late')return;
     if(gate==='deliver'){
       const item={id:'synthetic-user-'+turn.id,type:'userMessage',turnId:turn.id,content:params.input};

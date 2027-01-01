@@ -320,6 +320,35 @@ Separate read-only item-3 review found the retired waitId continuation bug; it
 was fixed with a real-IPC regression. Reviewer reran both suites and reported
 zero remaining confirmed findings. No real account or CLI was used.
 
+## Lanes: a sign-in for each parallel task (0.4.46)
+
+A lane (`runtime/service-lanes.cjs`) owns one provider process, one Codex CLI,
+one sign-in and one scoped `session-core`, and runs one task at a time. Chats,
+the store, settings and MCP tasks are shared. The first lane lives as long as
+the service. Others open on demand, at most eight, and close after 120 seconds
+without work (`lane_opened` and `lane_closed` in the log; rows of an added lane
+carry `lane`).
+
+Wire contract, optional. A provider that announces the capability
+`separateSignIns` in `hello`:
+
+- receives `avoidSignIns` in `authenticate` and `prepareTurn`: up to 16 opaque
+  keys of sign-ins that other lanes are using now;
+- returns `signInKey` (a string of 1–128 characters) in `authenticated` and
+  `ready`. Equal keys mean the same sign-in; the service reads nothing else
+  from them, never logs them and never stores them.
+
+The list is a preference. When nothing else is available the provider may use
+a listed sign-in, and the admission is logged with `shared:true`. Without the
+capability no new field is sent and one lane runs every task. Task starts stay
+serialized by the credentials lease. A limit check or the reading of a chat can
+still pick the same sign-in as a neighbour; the next admission separates them.
+
+A chat stays in its lane while the lane is free and may continue in another
+one. Codex keeps a chat in memory even after `thread/unsubscribe`, so once a
+chat has run elsewhere, the previous process is never used for it again until
+that process is replaced.
+
 ## Remaining work for 3a
 
 Grant-lifecycle reshaping was cancelled by the owner. Existing McpTasks recovery is retained; additional

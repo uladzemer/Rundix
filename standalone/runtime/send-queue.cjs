@@ -13,7 +13,7 @@ async function send(deps, s, text, attached=s.attachments, options={}) {
   deps.limitRecovery?.beforeSend(s,options);
   const composerDraft=require('./composer-draft.cjs'),draft=composerDraft.snapshot(s);
   // retryable marks failures that happen before anything is sent and clear up by themselves; MCP tasks wait and retry.
-  if (deps.authBusy) throw Object.assign(Error(deps.pendingLogin.current ? deps.browserSignInMessage() : deps.locale.t('Дождитесь переключения аккаунта.')),{notSent:true,retryable:true});
+  if (deps.authBusy) throw Object.assign(Error(deps.pendingLogin.current ? deps.browserSignInMessage() : deps.locale.t('Дождитесь переключения аккаунта.')),{notSent:true,retryable:true,connectionOccupied:'lease'});
   if(s.sendingTask)throw Object.assign(Error(deps.locale.t('Дождитесь обработки уточнений перед согласованием.')),{notSent:true,retryable:true});
   if(s.worktreeBusy)throw Object.assign(Error(deps.locale.t('Дождитесь завершения операции с worktree.')),{notSent:true,retryable:true});
   let accountLease;
@@ -26,7 +26,7 @@ async function send(deps, s, text, attached=s.attachments, options={}) {
       try{accountLease = deps.store.acquire('account-credentials');break;}
       catch(error){
         if(error?.syscall)throw Object.assign(error,{notSent:true});
-        if(Date.now()>=deadline || deps.authBusy)throw Object.assign(Error(deps.browserSignInMessage(true)),{notSent:true,retryable:true});
+        if(Date.now()>=deadline || deps.authBusy)throw Object.assign(Error(deps.browserSignInMessage(true)),{notSent:true,retryable:true,connectionOccupied:'lease'});
         await new Promise(resolve=>setTimeout(resolve,250));
       }
     }

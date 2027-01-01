@@ -1,5 +1,10 @@
 # Changelog / История изменений
 
+## 0.4.45 — 2027-01-01
+
+- Service mode: several parallel tasks no longer stop with "Open companion connection settings and reconnect" after an account change. Tasks start one at a time; waiting for a neighbour was counted as a failed connection, so the fourth and later tasks could stop after three waits or two minutes. Now only real connection failures are counted.
+- A task that reads its chat while a neighbour signs in repeats the reading instead of stopping with "Execution did not start".
+
 ## 0.4.44 — 2026-12-27
 
 - Choose a connection for an individual chat without changing the connection used by other chats or MCP. A running turn keeps its original connection.

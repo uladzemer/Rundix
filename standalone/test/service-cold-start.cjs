@@ -206,6 +206,104 @@ async function boundedFailure(code,{recover=false,expire=false,hang=false}={}){
     }
   }finally{if(hang)mock.timers.reset();release?.();await host?.dispose({force:true});await data.close();fs.rmSync(root,{recursive:true,force:true});}
 }
+// Waiting for a neighbour is not a failed connection: neither its count nor its clock may stop the task.
+async function occupiedConnection(kind){
+  const {MAX_ATTEMPTS,BUDGET_MS}=require('../runtime/service-readiness.cjs');
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rundix-occupied-synthetic-'));
+  const data=fixture(root,{cliEnv:kind==='turn'?{RUNDIX_SYNTHETIC_HOLD:'1'}:{}});let host,release;
+  try{
+    fs.writeFileSync(path.join(root,'settings.json'),JSON.stringify({mcpMaxParallelTasks:5}));
+    host=await createHeadlessHost({root,generation:'synthetic-occupied',...data.hostOptions});
+    await host.core.connect();
+    const {tasks}=host.mcp;clearTimeout(tasks.scheduled);tasks.scheduled=null;tasks.schedule=()=>{};
+    const submit=async name=>{
+      const project=path.join(root,'synthetic-project-'+name);fs.mkdirSync(project);
+      const view=await tasks.call('submit_task',{requestId:'synthetic-occupied-'+name,description:'Synthetic task',acceptanceCriteria:'Synthetic success',projectDirectory:project});
+      return tasks.tasks.get(view.taskId);
+    };
+    const step=async task=>{task.blockedUntil=0;await tasks.tick();await tasks.idle();};
+    if(kind==='lease')release=host.core.store.acquire('account-credentials');
+    else{
+      const neighbour=await submit('neighbour');await step(neighbour);
+      assert.equal(host.provider.activeTurns,1);
+      release=()=>host.provider.cli.request('turn/interrupt',{threadId:neighbour.chatId,turnId:neighbour.turnId});
+      // The running turn keeps its CLI, while the sign-in is no longer accepted for new turns.
+      host.provider.cli.invalidateProvider();
+    }
+    const task=await submit('waiting');
+    if(kind==='lease')task.serviceReadiness={startedAt:Date.now()-BUDGET_MS+5000,attempts:1};
+    for(let i=0;i<MAX_ATTEMPTS*2;i++){
+      await step(task);
+      assert.equal(task.state,'queued','A busy neighbour postpones the task');
+      assert.equal(task.serviceReadiness?.attempts || 0,kind==='lease'?1:0,'Only real connection failures are counted');
+      assert.equal(task.serviceReadiness.startedAt,null,'Waiting does not use up the connection time');
+    }
+    await release();release=null;
+    // The synthetic CLI holds every turn of the second scenario, so starting it is the proof there.
+    const started=()=>kind==='lease'?task.state==='completed':task.state==='running' && !!task.turnId;
+    const deadline=Date.now()+15000;
+    while(!started() && Date.now()<deadline){await step(task);await new Promise(resolve=>setTimeout(resolve,20));}
+    assert(started(),'The task starts when the neighbour is done');
+  }finally{if(kind==='lease')release?.();await host?.dispose({force:true});await data.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:20,retryDelay:100});}
+}
+async function occupiedBudget(){
+  const {attempt,startupFailure,BUDGET_MS,MAX_ATTEMPTS,MAX_LEASE_WAITS}=require('../runtime/service-readiness.cjs');
+  const busy=()=>Object.assign(Error('Synthetic busy'),{code:'BUSY_ACTIVE'});
+  const run=(task,error)=>attempt(task,()=>{},async()=>{throw error;}).catch(caught=>caught);
+  // One real failure, then a wait longer than the whole budget, saved and read back by another service.
+  let task={};await run(task,startupFailure(busy(),'cli'));assert.equal(task.serviceReadiness.attempts,1);
+  await run(task,startupFailure(busy(),'cli',true));
+  task=JSON.parse(JSON.stringify(task));
+  const now=Date.now;Date.now=()=>now()+BUDGET_MS*2;
+  try{assert.equal(await attempt(task,()=>{},async()=>'started'),'started');}finally{Date.now=now;}
+  // Two series of lease refusals with a real failure between them are not one endless series.
+  const lease=()=>Object.assign(Error('Synthetic lease'),{retryable:true,connectionOccupied:'lease'});
+  task={};for(let i=0;i<MAX_LEASE_WAITS;i++)await run(task,lease());
+  await run(task,startupFailure(busy(),'cli'));
+  for(let i=0;i<MAX_LEASE_WAITS;i++)await run(task,lease());
+  assert.equal(await attempt(task,()=>{},async()=>'started'),'started');
+  // A connection held by something that never ends is still reported.
+  task={};let failure;
+  for(let i=0;i<MAX_LEASE_WAITS;i++)failure=await run(task,Object.assign(Error('Synthetic lease'),{retryable:true,connectionOccupied:'lease'}));
+  assert.equal(failure.code,undefined);assert.equal(task.serviceReadiness.attempts,0);
+  for(let i=0;i<=MAX_ATTEMPTS;i++)failure=await run(task,Object.assign(Error('Synthetic lease'),{retryable:true,connectionOccupied:'lease'}));
+  assert.equal(failure.code,'SERVICE_READINESS_EXHAUSTED','A lease that is never released is bounded');
+}
+// A start that was never acknowledged leaves a grant nobody can end: waiting for it stays bounded.
+async function unconfirmedNeighbour(){
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rundix-uncertain-synthetic-')),data=fixture(root);let host;
+  try{
+    host=await createHeadlessHost({root,generation:'synthetic-uncertain',...data.hostOptions});
+    await host.core.connect();
+    const {provider}=host,{grant}=await provider.prepareTurn({taskId:'synthetic',spaceId:'synthetic',attemptId:'synthetic'});
+    assert.equal(provider.occupied,true);
+    const cli=provider.cli,request=cli.request;
+    cli.request=async()=>{throw Object.assign(Error('Synthetic timeout'),{deliveryUncertain:true});};
+    await assert.rejects(provider.dispatchTurn(grant,{threadId:'synthetic'}));cli.request=request;
+    assert.equal(provider.activeTurns,1);assert.equal(provider.occupied,false);
+  }finally{await host?.dispose({force:true});await data.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:20,retryDelay:100});}
+}
+// A neighbour signs in on the same CLI while this task reads its chat.
+async function signInDuringRestore(){
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'rundix-restore-synthetic-')),data=fixture(root);let host;
+  try{
+    host=await createHeadlessHost({root,generation:'synthetic-restore',...data.hostOptions});
+    const project=path.join(root,'synthetic-project');fs.mkdirSync(project);
+    const {tasks}=host.mcp,first=await tasks.call('submit_task',{requestId:'synthetic-restore',description:'Synthetic task',acceptanceCriteria:'Synthetic success',projectDirectory:project});
+    const before=await tasks.call('wait_task',{taskId:first.taskId,waitSeconds:20});assert.equal(before.state,'completed');
+    const key=tasks.tasks.get(first.taskId).sessionKey;
+    (host.core.sessions.get(key) || host.core.createSession({key})).loaded=false;
+    const cli=host.provider.cli,request=cli.request.bind(cli);let resumes=0;
+    cli.request=async(method,...args)=>{
+      if(method==='thread/resume' && !resumes++)
+        throw Object.assign(Error('Synthetic'),{code:'connection_unavailable',reason:'connection_changed',deliveryUncertain:true});
+      return request(method,...args);
+    };
+    await tasks.call('continue_task',{taskId:first.taskId,requestId:'synthetic-restore-next',clarification:'Synthetic continuation'});
+    const done=await tasks.call('wait_task',{taskId:first.taskId,waitSeconds:20,afterRevision:before.revision});
+    assert(resumes>1);assert.equal(done.state,'completed','A read ended by a sign-in is repeated');
+  }finally{await host?.dispose({force:true});await data.close();fs.rmSync(root,{recursive:true,force:true,maxRetries:20,retryDelay:100});}
+}
 async function cancelAfterDeadline(){
   const {BUDGET_MS}=require('../runtime/service-readiness.cjs');
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'rundix-cancel-budget-synthetic-'));
@@ -253,6 +351,10 @@ async function cancelAfterDeadline(){
   await Promise.all([overtakenRestore(1,true),overtakenRestore(3,true),overtakenRestore(50,false)]);
   await Promise.all([overtakenCatalog(1,'completed'),overtakenCatalog(3,'completed'),overtakenCatalog(50,'queued'),overtakenCatalog(0,'unavailable')]);
   await Promise.all([settlingSignIn(2),settlingSignIn(4),settlingSignIn(4,'Synthetic unauthorized (401)')]);
+  await occupiedBudget();
+  const waits=await Promise.allSettled([occupiedConnection('lease'),occupiedConnection('turn'),signInDuringRestore(),unconfirmedNeighbour()]);
+  for(const {reason} of waits)if(reason)console.error(reason.message);
+  assert(waits.every(row=>row.status==='fulfilled'),'Waiting for a neighbour must not stop a task');
   await boundedFailure('PROVIDER_UNAVAILABLE');
   await boundedFailure('BUSY_ACTIVE',{recover:true});
   await boundedFailure('PROVIDER_UNAVAILABLE',{expire:true});

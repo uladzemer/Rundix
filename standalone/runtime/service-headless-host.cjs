@@ -64,7 +64,7 @@ async function createHeadlessHost({root, generation, providerOptions = {}, resol
   async function authenticateProvider() {
     logger({code:'provider_auth_started'});
     try {const result=await ready(()=>provider.authenticate());logger({code:'provider_auth_ready'});return result;}
-    catch(error) {logger({code:'provider_auth_failed',providerCode:error?.code});throw startupFailure(error,'authentication');}
+    catch(error) {logger({code:'provider_auth_failed',providerCode:error?.code});throw startupFailure(error,'authentication',provider.occupied);}
   }
   class HeadlessTransport extends EventEmitter {
     constructor(options) { super(); this.options = options; this.executable = options.executable; this.listeners = []; this.handlesTurnAdmission = true; }
@@ -144,7 +144,7 @@ async function createHeadlessHost({root, generation, providerOptions = {}, resol
         this.emit('disconnected', message);
       });
       on('protocolError', message => this.emit('protocolError', message));
-      try {return await ready(()=>provider.startCli(cli));}catch(error){throw startupFailure(error,'cli');}
+      try {return await ready(()=>provider.startCli(cli));}catch(error){throw startupFailure(error,'cli',provider.occupied);}
     }
     // The count belongs to the connection: a new sign-in also triggers background
     // account reads, which must not start a series of their own.
@@ -198,7 +198,9 @@ async function createHeadlessHost({root, generation, providerOptions = {}, resol
           if (!disposed && isReadinessActive() && method==='account/read' && error?.temporary)throw startupFailure(error,'cli');
           // A read can lose its CLI after successful authentication. Only task
           // bootstrap may requeue here, while no turn input has been sent.
-          if (!disposed && isReadinessActive() && error?.code==='connection_unavailable' && (!current() || !cli.ready) &&
+          // A neighbour's sign-in on the same CLI also ends reads made under the previous one.
+          if (!disposed && isReadinessActive() && error?.code==='connection_unavailable' &&
+            (!current() || !cli.ready || error.reason==='connection_changed') &&
             (error.deliveryUncertain===false || retryableReads.has(method)))
             throw startupFailure(actionRequired('PROVIDER_UNAVAILABLE'),'cli');
           throw error;

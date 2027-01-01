@@ -52,6 +52,11 @@ class ServiceProvider extends EventEmitter {
   get cli() { return this.#cli; }
   get activeTurns() { return this.#turns.size; }
   get busy() { return !!this.#recovery || this.#launching || this.#parents.size > 0 || this.#turns.size > 0 || !!this.#idle || !!this.#configurationPending; }
+  // Busy with work that ends by itself. A turn whose start was never confirmed may not.
+  get occupied() {
+    return !!this.#idle || this.#preparing || !!this.#authenticating || !!this.#cliRestarting ||
+      [...this.#turns.values()].some(grant => grant.state !== 'uncertain' || grant.turnId || grant.observedTurnId);
+  }
   get handoverBusy() {
     return this.busy || !!(this.#retryTimer || this.#cliRestarting || this.#authenticating || this.#preparing ||
       this.#cli?.busy);

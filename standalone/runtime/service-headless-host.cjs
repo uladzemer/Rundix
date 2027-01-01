@@ -194,6 +194,11 @@ async function createHeadlessHost({root, generation, providerOptions = {}, resol
           }
           catch(error) {
             logger({code:error?.reason==='connection_changed'?'cli_read_binding_changed':'cli_read_failed',method,providerCode:error?.code});
+            if(method==='thread/resume' && error?.activeWriter && current()) {
+              lanes.refused(lane,params.threadId);
+              // Another Codex process still has the chat open. Nothing was sent, so try again shortly.
+              if(!disposed && isReadinessActive())throw startupFailure(error,'cli');
+            }
             // The account that just signed in can already be rejected by Codex. The provider
             // then refused its renewal and knows it; signing in again selects another account.
             const refusal=cli.refusedSignIn;
@@ -259,6 +264,7 @@ async function createHeadlessHost({root, generation, providerOptions = {}, resol
               lanes.loaded(lane,original);
               await this.cli.request('thread/resume',await core.resumeOptions(session,original),30000);
             } catch(error) {
+              if(error?.activeWriter)lanes.refused(lane,original);
               // Codex writes a rollout only after the first turn, so a thread that
               // never ran cannot be loaded by the new app-server. Nothing was sent:
               // replace the empty thread on this generation and dispatch there.
@@ -273,7 +279,8 @@ async function createHeadlessHost({root, generation, providerOptions = {}, resol
               // empty thread whose missing rollout would requeue this input.
               try{await core.save(session);}
               catch(error){session.id=original;session.cwd=cwd;throw error;}
-              threadStarts.delete(original);threadStarts.set(replacement,startParams);lanes.loaded(lane,replacement);
+              threadStarts.delete(original);threadStarts.set(replacement,startParams);
+              lanes.refused(lane,original);lanes.loaded(lane,replacement);
               // The in-flight send's leases move with the id, atomically with it.
               const lease=core.turnLeases.get(original);
               if(lease){core.turnLeases.delete(original);core.turnLeases.set(replacement,lease);}
@@ -308,7 +315,8 @@ async function createHeadlessHost({root, generation, providerOptions = {}, resol
             throw error;
           }
           row.dispatched=true;
-          if(ownsInput)row.dispatchedInput={id:inputAttemptId,text:requestText,baselineItems:task.baselineItems,previousTurnId,automatic};
+          if(ownsInput)row.dispatchedInput={id:inputAttemptId,text:requestText,baselineItems:task.baselineItems,previousTurnId,automatic,
+            limitBefore:beforeDispatch.autoLimit};
           dispatched();
           const result = await provider.dispatchTurn(outcome.grant, params,inputAttemptId?()=>confirmInput(task,inputAttemptId):undefined); row.turnId = result.turn.id;
           if(session)session.cliGeneration=this.cli?.binding?.appServerGeneration;
@@ -339,6 +347,16 @@ async function createHeadlessHost({root, generation, providerOptions = {}, resol
             }
             if(row.dispatchedInput?.automatic && task.limitContinuation?.state==='dispatching'){task.limitContinuation.state='pending';recovery.refundContinuation(task);}
             runs.delete(params.threadId);
+            // The provider stopped between admission and sending, for example for its own update.
+            // Codex was never asked, so the pause between automatic continuations does not apply:
+            // it would restart the limit on these repeats every time.
+            if(error.notSent && error.code==='PROVIDER_UNAVAILABLE') {
+              if(row.dispatchedInput?.automatic) {
+                if(row.dispatchedInput.limitBefore)task.autoLimit=row.dispatchedInput.limitBefore;
+                else delete task.autoLimit;
+              }
+              throw startupFailure(error,'admission');
+            }
           }
           else {
             row.uncertain = true;
@@ -443,6 +461,11 @@ async function createHeadlessHost({root, generation, providerOptions = {}, resol
     });
     lane.authenticate = authenticateProvider;
     lane.ready = async () => {try {await ready(()=>provider.start());}catch(error){throw startupFailure(error,'provider');}};
+    // A provider that was lost recovers first; that replaces the CLI as well.
+    lane.replaceCli = async () => {
+      await lane.ready();
+      try {await ready(()=>provider.replaceCli());}catch(error){throw startupFailure(error,'cli',provider.occupied || !!provider.cli?.busy);}
+    };
     lane.status = executorStatus => require('./service-task-status.cjs').createTaskStatus({core,provider,now:()=>clock.now(),status:executorStatus,finishRun,runs});
     lane.dispose = async ({force=false, confirmProviderExit=false} = {}) => {
       stopping = true;

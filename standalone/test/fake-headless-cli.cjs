@@ -13,11 +13,19 @@ function quota(){try{return JSON.parse(fs.readFileSync(quotaFile,'utf8'));}catch
 const rolloutRoot=process.env.RUNDIX_SYNTHETIC_ROLLOUTS;
 if(rolloutRoot)fs.mkdirSync(rolloutRoot,{recursive:true});
 function persist(thread){if(rolloutRoot)fs.writeFileSync(path.join(rolloutRoot,thread.id+'.json'),JSON.stringify(thread));}
+// Like the real CLI: a process that opened a chat is its only writer until it exits,
+// even after unsubscribing. Others can read the saved chat but not open it.
+const writerFile=id=>path.join(rolloutRoot,id+'.writer');
+function foreignWriter(id){
+  try{const pid=Number(fs.readFileSync(writerFile(id),'utf8'));if(pid===process.pid)return false;process.kill(pid,0);return true;}catch{return false;}
+}
+function open(id){loaded.add(id);if(rolloutRoot)fs.writeFileSync(writerFile(id),String(process.pid));}
 function readThread(id){
-  if(threads.has(id))return threads.get(id);
+  if(threads.has(id) && (loaded.has(id) || !rolloutRoot))return threads.get(id);
   if(!rolloutRoot || typeof id!=='string' || !/^synthetic-thread-[a-f0-9-]+-\d+$/.test(id))return;
   try{
     const thread=JSON.parse(fs.readFileSync(path.join(rolloutRoot,id+'.json'),'utf8'));
+    if(foreignWriter(id))return thread;
     for(const turn of thread.turns)if(turn.status==='inProgress')turn.status='interrupted';
     threads.set(id,thread);persist(thread);return thread;
   }catch{}
@@ -117,7 +125,7 @@ readline.createInterface({input:process.stdin}).on('line', line => {
   if (message.method === 'config/read') result = {config:{model:'synthetic-model', model_reasoning_effort:'medium'}};
   if (message.method === 'thread/start') {
     const thread = {id:'synthetic-thread-' + instance + '-' + ++sequence, cwd:params.cwd, turns:[], items:[]}; threads.set(thread.id, thread);
-    loaded.add(thread.id);persist(thread);
+    open(thread.id);persist(thread);
     result = {thread:{id:thread.id, cwd:thread.cwd}, model:'synthetic-model', reasoningEffort:'medium'};
   }
   const thread = readThread(params.threadId);
@@ -126,7 +134,8 @@ readline.createInterface({input:process.stdin}).on('line', line => {
     if(!thread){output({id:message.id,error:{code:-32000,message:'Synthetic thread unavailable'}});return;}
     // Real Codex writes a rollout only after the first turn: another process cannot resume an empty thread.
     if(!loaded.has(thread.id) && !thread.turns.length){output({id:message.id,error:{code:-32600,message:'Synthetic no rollout found'}});return;}
-    loaded.add(thread.id);result = {thread:{id:thread.id, cwd:thread.cwd,status:{type:thread.turns.some(t=>t.status==='inProgress')?'active':'idle'}}, model:'synthetic-model', reasoningEffort:'medium'};
+    if(rolloutRoot && foreignWriter(thread.id)){output({id:message.id,error:{code:-32600,message:'thread '+thread.id+' already has an active writer'}});return;}
+    open(thread.id);result = {thread:{id:thread.id, cwd:thread.cwd,status:{type:thread.turns.some(t=>t.status==='inProgress')?'active':'idle'}}, model:'synthetic-model', reasoningEffort:'medium'};
   }
   if (message.method === 'thread/turns/list') result = {data:(thread?.turns || []).slice().reverse()};
   if (message.method === 'thread/items/list') {

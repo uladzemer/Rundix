@@ -1,5 +1,11 @@
 # Changelog / История изменений
 
+## 0.4.47 — 2027-01-01
+
+- A finished service task can be continued while another task uses the Codex process it ran in. Before, the continuation stopped with "Execution did not start", because Codex lets only one process write to a chat. The service now lets a chat go before it gives the process to another task.
+- Reading a saved chat no longer blocks its continuation.
+- The first task after an update of the companion connection no longer stops; it reconnects and starts.
+
 ## 0.4.46 — 2027-01-01
 
 - Service mode: each parallel task gets its own Codex process and sign-in when the companion connection supports it. A limit or a lost sign-in of one task changes the account of that task only; the others keep running. With fewer free accounts than tasks, tasks share an account.

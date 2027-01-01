@@ -60,7 +60,10 @@ async function attempt(task,checkpoint,operation){
       if(budget.leaseWaits<=MAX_LEASE_WAITS){budget.attempts--;budget.startedAt=null;}
     }
     if(error.serviceReadiness){
-      if(budget.attempts>=MAX_ATTEMPTS || Date.now()-budget.startedAt>=BUDGET_MS)throw exhausted();
+      // The refused input is already recorded under its attempt and must not be recorded twice.
+      if(budget.attempts>=MAX_ATTEMPTS || Date.now()-budget.startedAt>=BUDGET_MS)
+        throw Object.assign(exhausted(),error.refusedInputAttemptId ? {refusedInputAttemptId:error.refusedInputAttemptId} : {},
+          error.activeWriter ? {activeWriter:true} : {});
       error.progress=progress;
     }
     throw error;

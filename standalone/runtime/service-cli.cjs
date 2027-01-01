@@ -19,9 +19,11 @@ function unavailable(reason = 'action_required') {
 }
 function rejected(error) {
   // CLI text stays private; only typed facts survive: a thread has no rollout,
+  // another process has it open,
   // or a read failed temporarily and may be repeated later.
   return Object.assign(Error('CLI request failed.'), {code:'rejected', deliveryUncertain:error?.deliveryUncertain !== false,
-    ...(/no rollout/i.test(error?.message || '') ? {missingRollout:true} : {}), ...(repeatable(error) ? {temporary:true} : {})});
+    ...(/no rollout/i.test(error?.message || '') ? {missingRollout:true} : {}),
+    ...(/already has an active writer/i.test(error?.message || '') ? {activeWriter:true} : {}), ...(repeatable(error) ? {temporary:true} : {})});
 }
 const {serviceEnvironment:environment} = require('./service-environment.cjs');
 function safeRevision(value) { return Number.isSafeInteger(value) && value >= 0; }
@@ -44,6 +46,8 @@ class ServiceAppServer extends EventEmitter {
   #confirmedAccountId = null;
   #turnAuthorizer = null;
   #refusedSignIn = null;
+  // Its users have not been told yet that the process is gone.
+  #announced = false;
   constructor({authority, executable, cwd, env = process.env, spawnProcess, configArgs = []} = {}) {
     super();
     if (!authority || !safeRevision(authority.configRevision) ||
@@ -120,7 +124,7 @@ class ServiceAppServer extends EventEmitter {
         accountRevision:0, leaseId:randomUUID(), leaseRevision:1};
       cli.on('disconnected', () => {
         if (this.#cli !== cli) return;
-        this.invalidateProvider(); this.#requests.clear(); this.#claimedRequests.clear(); this.#ready = false; this.#cli = null; this.#starting = null;
+        this.invalidateProvider(); this.#requests.clear(); this.#claimedRequests.clear(); this.#ready = false; this.#cli = null; this.#starting = null; this.#announced = false;
         this.emit('disconnected', 'CLI disconnected. Reconnect the provider.');
       });
       cli.on('protocolError', () => { if (this.#cli === cli) this.emit('protocolError', 'CLI protocol error.'); });
@@ -134,7 +138,7 @@ class ServiceAppServer extends EventEmitter {
       });
       const result = await cli.start();
       if (this.#cli !== cli || this.#epoch !== epoch) throw unavailable('connection_changed');
-      this.#ready = true;
+      this.#ready = true; this.#announced = true;
       return result;
     })().catch(error => {
       if (this.#epoch === epoch) {
@@ -324,7 +328,8 @@ class ServiceAppServer extends EventEmitter {
     cli?.dispose();
   }
   async stop() {
-    const exit=this.#exit,connected=!!this.#cli;this.dispose();
+    // A stop during a silent replacement must still release whoever used the old process.
+    const exit=this.#exit,connected=!!this.#cli || this.#announced;this.dispose();this.#announced=false;
     if(connected)this.emit('disconnected','CLI stopped. Reconnect the provider.');
     if(!exit)return;
     let timer;

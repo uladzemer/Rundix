@@ -329,12 +329,11 @@ async function replyWithQueuedInput(sameText){
 }
 
 async function historyRecovery(){
-  const {history}=require('../runtime/service-task-chat.cjs');let now=100000,fail=true,items=0,unsubscribes=0;
+  const {history}=require('../runtime/service-task-chat.cjs');let now=100000,fail=true,items=0;
   const tasks=harness('history-records',true,{});
   const row=task('synthetic-archived',project('history'));row.state='completed';row.recoveryRequired=false;row.chatId='synthetic-thread';row.closedAt=Date.now();tasks.tasks.set(row.taskId,row);tasks.save(row);tasks.archive.put(row);tasks.tasks.delete(row.taskId);
   const core={sessions:new Map(),store:{session:()=>({id:row.chatId,prefs:{},items:[]})},connect:async()=>{},resumeOptions:async s=>({threadId:s.id,excludeTurns:true,config:{model:'synthetic-model'}}),state:{server:{request:async method=>{
-    if(method==='thread/unsubscribe'){unsubscribes++;return {};}
-    if(method==='thread/resume')return {thread:{status:{type:'idle'}}};
+    assert.equal(method,'thread/items/list','A saved chat is read without opening it');
     items++;if(fail)throw Object.assign(Error('Synthetic history failure'),{code:'rejected'});await pause(15);return {data:[]};
   }}}};
   tasks.adapter.ensureConnection=async()=>{};
@@ -342,7 +341,7 @@ async function historyRecovery(){
   try{
     for(let n=0;n<6;n++){await assert.rejects(read());const count=items;await assert.rejects(read(),{code:'connection_unavailable'});assert.equal(items,count);now+=60000;}
     fail=false;await assert.rejects(read(),{code:'connection_unavailable'});now+=recovery.SLOW_RETRY_MS;
-    const before=items;await Promise.all([read(),read(),read()]);assert.equal(items,before+1,'Concurrent archive history calls share a read');assert(unsubscribes>=7);
+    const before=items;await Promise.all([read(),read(),read()]);assert.equal(items,before+1,'Concurrent archive history calls share a read');
     fail=true;await assert.rejects(read());fail=false;
     tasks.call('cancel_task',{taskId:row.taskId,requestId:'synthetic-history-cancel'});
     assert(Array.isArray((await read()).items),'Cancel resets the archived history retry budget');

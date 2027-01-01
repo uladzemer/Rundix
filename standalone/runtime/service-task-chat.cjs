@@ -45,17 +45,13 @@ async function history({core,tasks,task,cursor,now=Date.now}) {
   if(service && !recovery.canRead(observation,now()))throw failure('connection_unavailable');
   observation.touchedAt=now();observation.cursor=cursor;
   const operation=(async()=>{
-    let server,saved,loadedByHistory=false;
+    let server,saved;
     try {
       await tasks.adapter.ensureConnection(task);tasks.adapter.assertConnection(task);
       saved=core.sessions.get(task.sessionKey) || core.store.session(task.sessionKey);
       if(!saved?.id)throw failure('storage_unavailable');
       await core.connect();server=core.state.server;
-      if(!saved.loaded){
-        loadedByHistory=true;
-        const result=await server.request('thread/resume',await core.resumeOptions(saved,saved.id),30000);
-        if(result.thread?.status?.type==='active')loadedByHistory=false;
-      }
+      // Opening a chat would make this process its only writer, so a saved chat is read unopened.
       const page=await server.request('thread/items/list',{threadId:saved.id,...(cursor==='@latest'?{}:{cursor}),limit:20,sortDirection:'desc'},30000);
       tasks.adapter.assertConnection(task);
       if(core.state.server!==server)throw failure('stale_instance');
@@ -65,12 +61,6 @@ async function history({core,tasks,task,cursor,now=Date.now}) {
     }catch(error){
       if(service && !['response_too_large','storage_unavailable','stale_instance','invalid_argument'].includes(error.code))recovery.readFailed(observation,now());
       throw error;
-    }finally{
-      const live=core.sessions.get(task.sessionKey);
-      if(saved && loadedByHistory && core.state.server===server && !live?.busy && !live?.sendingTask && !tasks.starting?.has(task.taskId)){
-        try{await server.request('thread/unsubscribe',{threadId:saved.id},9000);}catch{}
-        if(live)live.loaded=false;
-      }
     }
   })();
   observation.inFlight=operation;

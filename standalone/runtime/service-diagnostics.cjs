@@ -21,7 +21,7 @@ function boundedLogger(root) {
     'PROVIDER_CONFIG_INVALID','STALE_FENCE','INVALID_REVISION_STEP','METHOD_NOT_SUPPORTED']);
   const restartReasons = {
     cli_read_retried:new Set(['configuration_changed', 'account_changed', 'timeout', 'discovery_failed', 'other']),
-    cli_restart_started:new Set(['recovery_required', 'login_quarantined', 'provider_reconnect']),
+    cli_restart_started:new Set(['recovery_required', 'login_quarantined', 'provider_reconnect', 'chat_released']),
     cli_restart_failed:new Set(['startup_failed', 'recovery_required', 'config_changed', 'connection_changed']),
     cli_restart_refused:new Set(['busy_active', 'config_pending']),
   };

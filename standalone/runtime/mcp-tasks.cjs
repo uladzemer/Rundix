@@ -696,7 +696,9 @@ class McpTasks {
       if(!retryable && !task.cancelRequested)this.log({code:'task_start_refused',errorCode:error?.code || error?.name,rpcCode:error?.rpcCode});
       if(error?.reason==='action_required' && error?.notSent && !error.retryable && !task.cancelRequested){
         retainInput(); task.state='error';task.recoveryRequired=false;task.needsReconcile=false;
-        task.error='action_required: Open companion connection settings and reconnect.';task.progress='Provider action required';
+        task.error=error.activeWriter ? 'action_required: The chat is open in another Codex program. Close it there, then continue the task.' :
+          'action_required: Open companion connection settings and reconnect.';
+        task.progress=error.activeWriter ? 'Chat is open elsewhere' : 'Provider action required';
         this.release(task);this.save(task);return;
       }
       if(task.cancelRequested && (task.awaitingPreparation || error?.retryable || error?.notSent)){

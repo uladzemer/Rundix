@@ -245,7 +245,7 @@ async function main() {
     const altered = await create('altered-config'); await altered.provider.authenticate();
     const alteredConfig = path.join(altered.directory, 'config', 'rundix-service', 'provider.json');
     fs.appendFileSync(alteredConfig, '\n');
-    await assert.rejects(altered.provider.prepareTurn(task('config-change')), {code:'PROVIDER_CONFIG_INVALID'}); assert(!altered.cli.authenticated);
+    await assert.rejects(altered.provider.prepareTurn(task('config-change')), {code:'PROVIDER_UNAVAILABLE'}); assert(!altered.cli.authenticated);
     await altered.provider.dispose();
     const lost = await create('provider-lost'); await lost.provider.authenticate();
     const live = await lost.provider.prepareTurn(task('live')); await lost.provider.dispatchTurn(live.grant, {threadId:'synthetic-thread'});

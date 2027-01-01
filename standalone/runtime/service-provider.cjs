@@ -173,16 +173,22 @@ class ServiceProvider extends EventEmitter {
     });
     return cli;
   }
-  async startCli(cli) {
+  // The process holds chats until it exits; a new one starts without them.
+  async replaceCli() {
+    const cli = this.#cli;
+    if (cli?.binding) await this.startCli(cli, {replace:true});
+  }
+  async startCli(cli, {replace = false} = {}) {
     if (!cli || this.#cli !== cli || this.#lost || this.#disposed || this.#disposing) throw actionRequired('PROVIDER_UNAVAILABLE');
     if (this.#cliRestarting?.cli === cli) return this.#cliRestarting.promise;
-    if (!cli.needsRestart) return cli.start();
+    if (!replace && !cli.needsRestart) return cli.start();
     const restarting = !!cli.binding;
     if (this.#configurationPending) {
       if (restarting) this.#log('cli_restart_refused', {reason:'config_pending'});
       throw actionRequired('CLIENT_REQUIRED');
     }
-    if (this.#idle || this.#preparing || this.#turns.size) {
+    // A healthy process is replaced only between its requests.
+    if (this.#idle || this.#preparing || this.#turns.size || replace && cli.busy) {
       if (restarting) this.#log('cli_restart_refused', {reason:'busy_active'});
       throw actionRequired('BUSY_ACTIVE');
     }
@@ -193,7 +199,7 @@ class ServiceProvider extends EventEmitter {
     }
     const startup = {cli};
     this.#handoverActivity++;
-    if (restarting) this.#log('cli_restart_started', {reason:cli.ready ? 'login_quarantined' : 'recovery_required'});
+    if (restarting) this.#log('cli_restart_started', {reason:!cli.ready ? 'recovery_required' : cli.needsRestart ? 'login_quarantined' : 'chat_released'});
     // A running CLI with an ambiguous login cannot issue a new proof. Retire
     // it without detaching the facade. start() waits for confirmed child close.
     if (cli.ready) cli.dispose();
@@ -223,9 +229,12 @@ class ServiceProvider extends EventEmitter {
     return !!fence && !this.#lost && ['serviceGeneration', 'providerGeneration', 'configRevision'].every(key => fence[key] === this.authority[key]);
   }
   #checkConfig() {
-    try {
-      if (digest(boundedRead(this.#options.configPath || configLocation(), 16384)) !== this.#config.configSha256) throw actionRequired();
-    } catch { this.#lose('connection_changed'); throw actionRequired(); }
+    let bytes;
+    try { bytes = boundedRead(this.#options.configPath || configLocation(), 16384); }
+    catch { this.#lose('connection_changed'); throw actionRequired(); }
+    if (digest(bytes) === this.#config.configSha256) return;
+    // The companion was updated. Recovery reads and verifies the new settings before any use.
+    this.#lose('connection_changed'); throw actionRequired('PROVIDER_UNAVAILABLE');
   }
   #lose(reason = 'action_required') {
     if (this.#lost) return;

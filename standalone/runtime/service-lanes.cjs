@@ -2,8 +2,8 @@
 // process, one CLI and one sign-in, and runs one task at a time. Chats, tasks and
 // settings are shared. A provider that cannot keep sign-ins apart gets one lane,
 // which then runs every task, as before.
-const MAX_LANES=8, LANE_IDLE_MS=120000, SWEEP_MS=15000, UNSUBSCRIBE_MS=9000;
-// createLane(number) builds {number, scope, core, provider, ready(), dispose({force,confirmProviderExit})}.
+const MAX_LANES=8, LANE_IDLE_MS=120000, SWEEP_MS=15000;
+// createLane(number) builds {number, scope, core, provider, ready(), replaceCli(), dispose({force,confirmProviderExit})}.
 function createLanes({sessions, tasks, createLane, clock, idleMs=LANE_IDLE_MS, log=()=>{}}) {
   const lanes=[], owners=new Map(), assigning=new Map();
   let closed=false, closing=null;
@@ -12,8 +12,8 @@ function createLanes({sessions, tasks, createLane, clock, idleMs=LANE_IDLE_MS, l
   // A provider replaced meanwhile may answer differently in one lane first.
   const separate=()=>lanes.some(lane=>lane.provider.separateSignIns===false) ? false : root().provider.separateSignIns;
   // A start that was never confirmed may hold its lane forever, so waiting for one is not free.
-  function occupied() {
-    const ends=closed || lanes.some(lane=>lane.reserved || lane.provider.occupied || !lane.provider.turnTasks.length);
+  function occupied(holder) {
+    const ends=closed || (holder ? [holder] : lanes).some(lane=>lane.reserved || lane.provider.occupied || !lane.provider.turnTasks.length);
     return Object.assign(Error('Every Codex process is busy with another task.'),
       {code:'BUSY_ACTIVE',notSent:true,deliveryUncertain:false,retryable:true,...(ends ? {connectionOccupied:'turn'} : {serviceReadiness:true})});
   }
@@ -32,19 +32,22 @@ function createLanes({sessions, tasks, createLane, clock, idleMs=LANE_IDLE_MS, l
     current, send:(s,...args)=>current(s).sendHere(s,...args),
     choose(){throw Error('Chat selection is unavailable.');}, display:()=>null, release(){}, dispose(){},
   };
-  // An app-server keeps a chat in memory even after unsubscribing. Once the chat has
-  // run elsewhere, that copy is stale and must never be continued.
-  function threads(lane) {
+  // Codex lets one process write to a chat and keeps that right until the process
+  // exits, even after unsubscribing. So a process holds the chat of its current task
+  // only: it is replaced before another task gets the lane.
+  function copies(lane) {
     const generation=lane.provider.cli?.binding?.appServerGeneration;
-    if(!lane.copies || lane.copies.generation!==generation)lane.copies={generation,loaded:new Set(),stale:new Set()};
-    return lane.copies;
+    if(!lane.copies || lane.copies.generation!==generation)lane.copies={generation,ids:new Set()};
+    return lane.copies.ids;
   }
-  // Called before a chat is opened: the copy exists even when the reply is lost.
-  function loaded(lane, id) {
-    if(!id)return;
-    const session=[...sessions.values()].find(s=>s.id===id), owner=session && ownerOf(session.key);
-    threads(lane)[owner && owner!==lane ? 'stale' : 'loaded'].add(id);
-  }
+  // Called before a chat is opened: the process may hold it even when the reply is lost.
+  const loaded=(lane,id)=>{if(id)copies(lane).add(id);};
+  const refused=(lane,id)=>{copies(lane).delete(id);};
+  const holderOf=id=>id ? lanes.find(lane=>copies(lane).has(id)) : undefined;
+  const foreign=(lane,id)=>[...copies(lane)].some(other=>other!==id);
+  // Nothing on this process would be cut off by replacing it.
+  const idle=lane=>!lane.provider.occupied && !lane.provider.cli?.busy && !lane.core.state.connectionStarting;
+  const replace=lane=>lane.replacing ||= Promise.resolve().then(()=>lane.replaceCli()).finally(()=>{lane.replacing=null;});
   function holding(task) {
     const s=sessions.get(task.sessionKey);
     return ['running','waiting_approval'].includes(task.state) || !!task.recoveryRequired || !!tasks().starting?.has(task.taskId) ||
@@ -70,36 +73,36 @@ function createLanes({sessions, tasks, createLane, clock, idleMs=LANE_IDLE_MS, l
     // Only the first provider process knows whether sign-ins can be kept apart.
     if(separate()===null)await root().ready();
     if(closed)throw occupied();
-    const mine=ownerOf(key), id=threadOf(task), stale=lane=>!!id && threads(lane).stale.has(id);
+    const id=threadOf(task);
+    // A process being replaced for another task is about to let this chat go.
+    for(let lane;(lane=holderOf(id))?.replacing && !free(lane,key,task.taskId);)await lane.replacing.catch(()=>{});
+    if(closed)throw occupied();
+    const mine=ownerOf(key), holder=holderOf(id), fits=lane=>free(lane,key,task.taskId);
     // Without that, the first lane runs every task. Other lanes remain only after a change of provider.
-    if(!separate() && !stale(root())) {
-      if(mine!==root())move(root(),key,id);
+    if(!separate()) {
+      if(holder && holder!==root()) {
+        if(!fits(holder) || !idle(holder))throw occupied(holder);
+        await replace(holder);
+      }
+      move(root(),key);
       return root();
     }
-    const take=lane=>{if(reserved)lane.reserved=key;return lane;};
-    if(mine && free(mine,key,task.taskId))return take(mine);
-    const usable=lanes.filter(lane=>free(lane,key,task.taskId) && !stale(lane));
-    // A chat already in memory saves a reading, a signed-in CLI saves a start.
-    const rank=lane=>id && threads(lane).loaded.has(id) ? 0 : lane.provider.cli?.authenticated ? 1 : 2;
-    const lane=usable.sort((a,b)=>rank(a)-rank(b) || a.number-b.number)[0] || (lanes.length<MAX_LANES ? add() : null);
+    if(holder && (!fits(holder) || foreign(holder,id) && !idle(holder)))throw occupied(holder);
+    // A signed-in CLI saves a start, a clean one saves its replacement.
+    const rank=lane=>foreign(lane,id) ? 3 : lane===mine ? 0 : lane.provider.cli?.authenticated ? 1 : 2;
+    const lane=holder || lanes.filter(lane=>fits(lane) && (!foreign(lane,id) || idle(lane)))
+      .sort((a,b)=>rank(a)-rank(b) || a.number-b.number)[0] || (lanes.length<MAX_LANES ? add() : null);
     if(!lane)throw occupied();
-    take(lane);
-    await move(lane,key,id); // Everything but the release of old copies happens at once, before any other choice.
+    if(reserved)lane.reserved=key;
+    move(lane,key); // Before any wait, so that no other choice takes this lane.
+    if(foreign(lane,id))try {await replace(lane);}
+    catch(error) {if(reserved && lane.reserved===key)lane.reserved=null;throw error;}
     return lane;
   }
-  async function move(lane, key, id) {
-    const previous=laneOf({key}), session=sessions.get(key), releases=[];
+  function move(lane, key) {
+    const session=sessions.get(key);
+    if(laneOf({key})!==lane && session) {session.loaded=false;session.cliGeneration=null;}
     owners.set(key,lane);
-    if(previous!==lane && session) {session.loaded=false;session.cliGeneration=null;}
-    if(id)for(const other of lanes)if(other!==lane) {
-      const copies=threads(other);
-      if(copies.loaded.delete(id)) {
-        copies.stale.add(id);
-        const server=other.core.state.server;
-        if(server)releases.push(Promise.resolve().then(()=>server.request('thread/unsubscribe',{threadId:id},UNSUBSCRIBE_MS)).catch(()=>{}));
-      }
-    }
-    await Promise.all(releases);
   }
   // Gives a task its lane before anything of it is read or sent.
   async function assign(task, reserved=false) {
@@ -116,10 +119,9 @@ function createLanes({sessions, tasks, createLane, clock, idleMs=LANE_IDLE_MS, l
     const lane=await assign(task,true);
     return {core:lane.core,provider:lane.provider,release(){if(lane.reserved===task.sessionKey)lane.reserved=null;}};
   }
-  // Reading a chat does not move it, unless every process holds a stale copy.
+  // Reading a chat does not move it, and needs no right to write.
   async function reader(task) {
-    const id=threadOf(task), lane=ownerOf(task.sessionKey) ||
-      lanes.find(lane=>!lane.closing && !(id && threads(lane).stale.has(id))) || await assign(task);
+    const own=ownerOf(task.sessionKey), lane=own && !own.closing ? own : root();
     lane.idleSince=null;
     return lane.core;
   }
@@ -159,7 +161,7 @@ function createLanes({sessions, tasks, createLane, clock, idleMs=LANE_IDLE_MS, l
     } catch(error) {closed=false;throw error;}
     clearInterval(timer);
   }
-  return {chats, add, assign, reserve, reader, laneOf:task=>laneOf({key:task?.sessionKey}), neighbours, loaded, sweep, dispose, cancelWait,
+  return {chats, add, assign, reserve, reader, laneOf:task=>laneOf({key:task?.sessionKey}), neighbours, loaded, refused, sweep, dispose, cancelWait,
     sessionsOf:lane=>chats.view(lane.scope).values(), get list(){return lanes.slice();}};
 }
 module.exports={createLanes,MAX_LANES,LANE_IDLE_MS};

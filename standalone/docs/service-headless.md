@@ -344,10 +344,22 @@ capability no new field is sent and one lane runs every task. Task starts stay
 serialized by the credentials lease. A limit check or the reading of a chat can
 still pick the same sign-in as a neighbour; the next admission separates them.
 
-A chat stays in its lane while the lane is free and may continue in another
-one. Codex keeps a chat in memory even after `thread/unsubscribe`, so once a
-chat has run elsewhere, the previous process is never used for it again until
-that process is replaced.
+Codex gives a chat to one process at a time. `thread/resume` in another process
+fails with `already has an active writer` until the first process exits;
+`thread/unsubscribe` does not release it (checked with Codex 0.173.0). Therefore
+(0.4.47):
+
+- a lane's process holds the chat of its current task only. Before another task
+  gets the lane, its idle CLI is replaced (`cli_restart_started`, reason
+  `chat_released`), which takes well under a second;
+- a chat still held by a process continues in that lane, or waits while the lane
+  is busy;
+- history is read with `thread/items/list` without opening the chat (the real CLI
+  allows this even while another process holds it);
+- a chat held by another program, such as an editor window, is tried again within
+  the usual start limits and its input stays unsent.
+
+With one lane for every task nothing is replaced, as before.
 
 ## Remaining work for 3a
 

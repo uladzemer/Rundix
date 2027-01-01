@@ -80,6 +80,8 @@ async function createHeadlessHost({root, generation, providerOptions = {}, resol
     }
     class HeadlessTransport extends EventEmitter {
       constructor(options) { super(); this.options = options; this.executable = options.executable; this.listeners = []; this.handlesTurnAdmission = true; }
+      get namesSignIn() { return provider.separateSignIns === true; }
+      get signInKey() { return provider.signInKey; }
       async start() {
         settings.assertValid();
         await lane.ready();

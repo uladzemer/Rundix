@@ -57,6 +57,8 @@ class ServiceProvider extends EventEmitter {
   // null until the first process has answered.
   get separateSignIns() { return this.#separate; }
   // Opaque: equal keys mean the same account, nothing else is known about it here.
+  // The sign-in of the latest authentication or admission, also after a very short turn.
+  get signInKey() { return this.#signInKey; }
   get usedSignIn() { return this.#turns.size || this.#preparing ? this.#signInKey : null; }
   get busy() { return !!this.#recovery || this.#launching || this.#parents.size > 0 || this.#turns.size > 0 || !!this.#idle || !!this.#configurationPending; }
   // Busy with work that ends by itself. A turn whose start was never confirmed may not.
@@ -316,6 +318,8 @@ class ServiceProvider extends EventEmitter {
       const outcomes = {authenticate:['authenticated', 'unavailable'], prepareTurn:['ready', 'waitUntil', 'needsDecision', 'unavailable'],
         handleRequest:['cliResponse', 'unavailable'], cancelWait:['cancelled'], configureByClient:['configured', 'pending', 'unavailable'], dispose:['disposed']};
       if (outcomes[method] && !outcomes[method].includes(result.kind)) throw actionRequired('PROVIDER_PROTOCOL_INVALID');
+      // A sign-in without a name must not keep the name of the previous one.
+      if (['authenticated', 'ready'].includes(result.kind)) this.#signInKey = null;
       if (result.signInKey !== undefined) {
         if (!this.#separate || typeof result.signInKey !== 'string' || !result.signInKey || result.signInKey.length > 128) throw actionRequired('PROVIDER_PROTOCOL_INVALID');
         this.#signInKey = result.signInKey;

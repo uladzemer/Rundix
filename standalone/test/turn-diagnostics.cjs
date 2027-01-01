@@ -43,6 +43,19 @@ function fixture(write){
   f.tracker.accepted(ticket,'synthetic-before-reply');assert.equal(f.lines.length,1);
   f.tracker.accepted(ticket,'synthetic-before-reply');assert.equal(f.lines.length,1);
 }
+{
+  // The account is the one that ran the turn, not the one known before admission.
+  const f=fixture(),run=(id,key)=>{
+    const ticket=f.tracker.begin(f.s,{...f.options,deferred:true});f.tracker.accepted(ticket,id,key);
+    f.tracker.observe(f.s,f.event('turn/completed',id),f.client);f.s.lastStartedTurnId=id;
+  };
+  run('synthetic-a','synthetic-key-1');run('synthetic-b','synthetic-key-2');run('synthetic-c','synthetic-key-2');run('synthetic-d');run('synthetic-e','synthetic-key-1');
+  assert.deepEqual(f.lines.map(row=>row.account),[1,2,2,0,1]);
+  assert.deepEqual(f.lines.map(row=>row.transition),['first','account_changed','same_client','unknown_account','unknown_account']);
+  f.tracker.begin(f.s,{...f.options,deferred:true}); // Refused before sending.
+  run('synthetic-f','synthetic-key-1');assert.equal(f.lines.at(-1).transition,'same_client');
+  assert(!JSON.stringify(f.lines).includes('synthetic-key'));
+}
 for(const invalidate of ['disconnect','clear','replace']){
   const f=fixture(),ticket=f.tracker.begin(f.s,f.options);
   f.tracker.observe(f.s,f.event('turn/completed','synthetic-late'),f.client);

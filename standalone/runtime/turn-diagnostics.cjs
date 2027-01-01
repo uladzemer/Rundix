@@ -33,19 +33,27 @@ function createTurnDiagnostics({now=Date.now,write,accounts=new Map(),models=new
       elapsedSeconds:Number.isFinite(elapsed)?Math.max(0,Math.min(86400,Math.floor(elapsed/1000))):0};
     try{write(safeOutcome(value));}catch{/* Diagnostics never change task execution. */}
   }
-  function begin(session,{client,connection,accountKey,modelKey,fast}){
+  function begin(session,{client,connection,accountKey,modelKey,fast,deferred=false}){
     const old=active.get(session);if(old)old.finished=true;
-    const account=alias(accounts,accountKey),model=alias(models,modelKey);
-    const row={client,account,model,generation,fast:fast===true,started:now(),attempt:++sequence,
-      previousTurn:session.lastStartedTurnId,turnId:null,finished:false,
-      transition:!previous?'first':!account || !previous.account?'unknown_account':account!==previous.account?'account_changed':
-        client!==previous.client || connection!==previous.connection?'client_changed':'same_client'};
-    previous={account,client,connection};active.set(session,row);
+    const row={client,model:alias(models,modelKey),generation,fast:fast===true,started:now(),attempt:++sequence,
+      previousTurn:session.lastStartedTurnId,turnId:null,finished:false};
+    row.settle=key=>{
+      row.settle=null;
+      const account=row.account=alias(accounts,key);
+      row.transition=!previous?'first':!account || !previous.account?'unknown_account':account!==previous.account?'account_changed':
+        client!==previous.client || connection!==previous.connection?'client_changed':'same_client';
+      previous={account,client,connection};
+    };
+    if(!deferred)row.settle(accountKey);
+    active.set(session,row);
     return row;
   }
-  function accepted(row,turnId){
+  // The sign-in may change while a turn is admitted; for a deferred row signInKey names
+  // the one that ran it. A refused start leaves no trace in the comparison.
+  function accepted(row,turnId,signInKey){
     if(!row || row.finished || row.generation!==generation || closed.has(row.client) || typeof turnId!=='string' || turnId===row.previousTurn)return;
     if(row.turnId && row.turnId!==turnId)return;
+    row.settle?.(signInKey);
     row.turnId=turnId;
     if(row.terminal?.id===turnId)finish(row,row.terminal);
   }

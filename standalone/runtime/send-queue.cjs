@@ -272,10 +272,12 @@ async function send(deps, s, text, attached=s.attachments, options={}) {
       },
     };
     const diagnostic=deps.turnDiagnostics?.begin(s,{client,connection,
+      // A connection that names the sign-in of each turn does so after admission.
+      deferred:client.namesSignIn===true,
       accountKey:deps.account?.email?require('./account.cjs').identity(deps.account):null,
       modelKey:selection.model,fast:serviceTier!=='default'});
     const result = await client.request("turn/start", startParams);
-    deps.turnDiagnostics?.accepted(diagnostic,result.turn?.id);
+    deps.turnDiagnostics?.accepted(diagnostic,result.turn?.id,client.namesSignIn?client.signInKey:undefined);
     follow();
     startPending=false;unresolved=false;
     // Consume recoverable input at confirmed delivery, including a retry after

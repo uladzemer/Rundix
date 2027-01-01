@@ -1,5 +1,9 @@
 # Changelog / История изменений
 
+## 0.4.48 — 2027-01-01
+
+- The service log now shows the account that really ran a turn when the account changed while the task was starting. Accounts are still shown only as numbers.
+
 ## 0.4.47 — 2027-01-01
 
 - A finished service task can be continued while another task uses the Codex process it ran in. Before, the continuation stopped with "Execution did not start", because Codex lets only one process write to a chat. The service now lets a chat go before it gives the process to another task.

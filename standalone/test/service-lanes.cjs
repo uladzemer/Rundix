@@ -130,6 +130,9 @@ const scenarios=[
     assert(!before.includes(w.last(one).account),'The limited task goes on with a free account');
     assert.deepEqual([w.last(two),w.last(three)],others);assert.deepEqual([two.state,three.state],['running','running']);
     w.set({default:'complete'});await w.until(completed(one,two,three),'all done');
+    // The log numbers accounts; the number follows the account that really ran each turn.
+    const outcomes=w.log().filter(row=>row.code==='turn_outcome').map(row=>row.outcome.account);
+    assert.equal(outcomes.length,4);assert(!outcomes.includes(0));assert.equal(new Set(outcomes).size,4);
     assert.equal(w.turns().length,4,'Nothing was sent twice');
     assert.equal(w.log().filter(row=>row.code==='lane_opened').length,2);
   }),

@@ -83,7 +83,24 @@ See the [changelog](https://github.com/uladzemer/Rundix/blob/main/standalone/CHA
 
 Found a bug or have an idea? [Open an issue](https://github.com/uladzemer/Rundix/issues). If Rundix helps you, a **Star** on the [GitHub repository](https://github.com/uladzemer/Rundix) is welcome.
 
+### Local voice dictation
+
+In a local VS Code window, select **RU** or **KK** beside Send and click the microphone. Stop inserts speech at the selection in the original draft. Esc cancels. Recording stops at ten minutes. Review and send manually. Sending is disabled during dictation in this panel. Hiding or reloading the editor stops recording and appends the result to the original draft. Closing the tab or panel cancels recording. If recording is interrupted, Rundix keeps speech already recognized and shows a notice.
+
+Russian works offline with the bundled TinyASR model. Kazakh requires a one-time download (about 38 MB) from huggingface.co and its HTTPS CDN (*.huggingface.co or *.hf.co), after confirmation. Rundix verifies SHA-256 and stores the model locally. Set `rundix.dictationLanguage` for all projects. Supported platforms are Windows and macOS x64/arm64 and Linux x64.
+
+Audio stays in memory on this computer. Dictation sends no audio or text to a server. Recognized text is saved like any other draft. On a fresh clone, run `node scripts/fetch-dictation-model.cjs` from `standalone/` before tests or packaging. This downloads and verifies the bundled Russian model. Then run `npm.cmd test`, `npm.cmd run test:browser` and `npm.cmd run package` from that directory.
+
 ## Русский
+
+### Локальная диктовка
+
+В локальном окне VS Code выберите **RU** или **KK** рядом с отправкой и нажмите на микрофон. «Стоп» вставит текст на место выделения в исходном черновике. Esc отменит запись. Через десять минут запись остановится автоматически. Во время диктовки отправка в этой панели отключена. При скрытии или перезагрузке редактора запись остановится, а текст добавится к исходному черновику. Закрытие вкладки или панели отменяет запись. Если запись прервётся, Rundix сохранит уже распознанную часть и покажет уведомление. Проверьте текст и отправьте его вручную.
+
+Русская модель TinyASR входит в расширение. Для казахского языка Rundix после подтверждения скачает около 38 МБ с huggingface.co и его CDN (*.huggingface.co или *.hf.co), проверит SHA-256 и сохранит модель локально. Настройка `rundix.dictationLanguage` действует во всех проектах. Поддерживаются Windows и macOS x64/arm64 и Linux x64.
+
+Звук обрабатывается в памяти компьютера. Диктовка не передаёт звук или текст на сервер. Распознанный текст сохраняется как обычный черновик.
+
 
 Работайте с официальным Codex CLI прямо в VS Code. Открывайте чаты в отдельных вкладках редактора, добавляйте изображения и файлы проекта, ставьте уточнения в очередь во время выполнения задачи.
 

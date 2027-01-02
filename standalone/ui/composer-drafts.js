@@ -11,7 +11,7 @@ class WorkbenchComposerDrafts {
     const record=this.records[key] || {owned:false,version:0};
     this.records[key]={...record,submitted:{text,version:record.version}};
   }
-  receive(key,local,host='') {
+  receive(key,local,host='',recovery) {
     const record=this.records[key];
     const submitted=record?.submitted;
     const delivered=!!submitted && record.host===submitted.text && host==='';
@@ -22,7 +22,19 @@ class WorkbenchComposerDrafts {
     this.records[key]={...record,host,owned:!!owned,
       awaitingClear:!!record?.awaitingClear && host!=='',
       ...(delivered?{submitted:undefined}:{})};
-    return {text:owned?host:local,delivered};
+    let text=owned?host:local;
+    if (recovery?.requestId) {
+      const fresh=record?.dictationId!==recovery.requestId;
+      // Merge once into newer cached edits. A restored page may already have
+      // inserted this result at the selection before its acknowledgement arrived.
+      if (fresh && recovery.text && !owned) {
+        const space=/[^\s([{«]$/u.test(local) && !/^[.,!?;:]/.test(recovery.text);
+        text=local+(space?' ':'')+recovery.text;
+      }
+      this.records[key].dictationId=recovery.requestId;
+      return {text,delivered,recovered:fresh};
+    }
+    return {text,delivered};
   }
   canConsume(key,text,local) {
     const record=this.records[key];

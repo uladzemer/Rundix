@@ -15,14 +15,14 @@ Finish line: tests and package audit are green, and the owner dictates a phrase 
 1. `runtime/dictation-worker.cjs`: a child process (`process.execPath`, `ELECTRON_RUN_AS_NODE=1`, IPC). It records with PvRecorder and feeds TinyASR while recording, so the end is quick. It isolates native crashes and frees memory on exit. Audio stays in memory: never on disk, in logs or on the network.
 2. `runtime/dictation-engine.cjs`: TinyASR wrapper, pure and testable with supplied Float32 audio. Falls back from the relaxed to the plain WASM. Ports the "gaps" second look from Caplayer (Apache-2.0, same owner).
 3. `runtime/dictation-models.cjs`: bundled model path; the Kazakh download. Fixed URL and commit, HTTPS only, bounded size and time, cancellable, gunzip, SHA-256 of the unpacked file, temporary file then atomic rename in `globalStorage/dictation-models/`. A damaged file is never used.
-4. `runtime/dictation.cjs`: controller. One recording per window, owned by a session key and a request id. Late results from a cancelled or replaced recording are dropped. Limit 10 minutes, then it finishes and keeps the text.
-5. `ui/dictation.js` + CSS: microphone button and language choice in the composer; recording state with timer and level; Stop and Cancel (Esc).
+4. `runtime/dictation.cjs`: controller. One recording per window, owned by a session key and a request id. Late results from a cancelled or replaced recording are dropped. Limit 10 minutes, then it finishes and keeps the text. Hiding or recreating the page stops recording and saves the result to the owning draft. A pending model download may finish without starting the microphone. Closing the session or panel cancels. The worker streams sentences for recovery after interruption.
+5. `ui/dictation.js` + CSS: microphone button and language choice in the composer; recording state with timer and level; Stop and Cancel (Esc after menus and dialogs). Draft acknowledgements use the recording ID so reloading cannot insert a result twice.
 
 ## Checklist
 
-- [ ] Engine, worker, models, controller
-- [ ] Composer UI, Russian and English, both themes, narrow and wide
-- [ ] Tests, notices, README, CHANGELOG, version, package audit
-- [ ] Independent review
-- [ ] Live Kazakh download through the product code
+- [x] Engine, worker, models, controller
+- [x] Composer UI, Russian and English, both themes, narrow and wide
+- [x] Tests, notices, README, CHANGELOG, version, package audit
+- [x] Independent review
+- [x] Live Kazakh download through the product code
 - [ ] Owner's live check with a real microphone

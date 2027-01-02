@@ -70,6 +70,8 @@ function activate(context) {
   const view = s => s && sessionViews.get(s) || {};
   const hasChat = s => !!view(s)?.panel;
   let lastHost, lastEditor = vscode.window.activeTextEditor;
+  const dictation=require('./runtime/dictation.cjs').create(vscode,context.globalStorageUri.fsPath,locale);
+  context.subscriptions.push(dictation);
   const pastedImageRoot=path.join(context.globalStorageUri.fsPath,'pasted-images');
   const cliUpdates = new CliUpdates({root:path.join(context.globalStorageUri.fsPath,'cli')});
   let cliOverride = null, cliCheckRequest = null;
@@ -80,7 +82,7 @@ function activate(context) {
         browserGeneration++;
         broadcast();
       }
-      if(event.affectsConfiguration('rundix.chatWidth') ||
+      if(event.affectsConfiguration('rundix.dictationLanguage') || event.affectsConfiguration('rundix.chatWidth') ||
         event.affectsConfiguration('rundix.contextDisplay') ||
         event.affectsConfiguration('rundix.controlMotion') ||
         event.affectsConfiguration('rundix.activityMotion'))broadcast();
@@ -92,7 +94,7 @@ function activate(context) {
       if (!event.affectsConfiguration("rundix.language")) return;
       locale.setLanguage(locale.resolve(languageChoice(), vscode.env.language));
       for (const host of hosts.values())
-        if (host.panel) host.panel.webview.html = html(host.panel.webview);
+        if (host.panel) resetChatPage(host);
     }),
   );
   let browserGeneration = 0;
@@ -836,6 +838,7 @@ function activate(context) {
         data: {
           language: locale.language,
           languageChoice: languageChoice(),
+          dictationLanguage:vscode.workspace.getConfiguration('rundix').get('dictationLanguage','ru'),
           historyScope: vscode.workspace.getConfiguration("rundix").get("historyScope", "workspace"),
           hostKey: host.key,
           tabs: tabRows(host),
@@ -891,6 +894,7 @@ function activate(context) {
           group: meta.group || "",
           unread: !!meta.unread,
           draft: s.draft || "",
+          dictationRecovery:host.delivery.snapshot(s.key),
           attachments: s.attachments.map(file=>({...file,...(file.pasted?{preview:host.panel.webview.asWebviewUri(vscode.Uri.file(file.path)).toString()}:{} )})),
           followUps:(s.followUps || []).map(item=>({id:item.id,text:item.text,model:item.modelSelection?.model,editable:canEditQueued(item),deliveryUncertain:!!item.deliveryUncertain,transferPending:!!item.transferToSession,attachments:item.attachments.map(file=>({id:file.id,name:file.name || path.basename(file.path || ''),kind:file.kind})),images:item.attachments.filter(file=>file.kind==='image').length})),
           queuePaused: !!s.queuePaused,
@@ -1026,13 +1030,18 @@ function activate(context) {
   const updateDraftModel = (...args) => chatCore(args[0]).updateDraftModel(...args);
   const refreshCatalog = (...args) => core.refreshCatalog(...args);
   function save(...args) { return core.save(...args); }
+  function resetChatPage(host) {
+    dictation.detach(host);
+    host.ready=false;
+    host.panel.webview.html=html(host.panel.webview);
+  }
   function html(webview) {
     const nonce = randomBytes(18).toString("base64");
     const uri = (name) =>
       webview.asWebviewUri(
         vscode.Uri.joinPath(context.extensionUri, "ui", name),
       );
-    return `<!doctype html><html lang="${locale.language}" data-language="${locale.language}" data-ui-version="${require("./package.json").version}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}'; img-src ${webview.cspSource} data:;"><link rel="stylesheet" href="${uri("app.css")}"></head><body><main id="app"></main><script nonce="${nonce}" src="${uri("translations.js")}"></script><script nonce="${nonce}" src="${uri("i18n.js")}"></script><script nonce="${nonce}" src="${uri("forms.js")}"></script><script nonce="${nonce}" src="${uri("questions.js")}"></script><script nonce="${nonce}" src="${uri("question-panel.js")}"></script><script nonce="${nonce}" src="${uri("task-preflight.js")}"></script><script nonce="${nonce}" src="${uri("icons.js")}"></script><script nonce="${nonce}" src="${uri("tabs.js")}"></script><script nonce="${nonce}" src="${uri("controls.js")}"></script><script nonce="${nonce}" src="${uri("toggles.js")}"></script><script nonce="${nonce}" src="${uri("modes.js")}"></script><script nonce="${nonce}" src="${uri("speed.js")}"></script><script nonce="${nonce}" src="${uri("changes.js")}"></script><script nonce="${nonce}" src="${uri("limits.js")}"></script><script nonce="${nonce}" src="${uri("limits-view.js")}"></script><script nonce="${nonce}" src="${uri("markdown.js")}"></script><script nonce="${nonce}" src="${uri("markdown-view.js")}"></script><script nonce="${nonce}" src="${uri("messages.js")}"></script><script nonce="${nonce}" src="${uri("activity.js")}"></script><script nonce="${nonce}" src="${uri("transcript-scroll.js")}"></script><script nonce="${nonce}" src="${uri("queued-editor.js")}"></script><script nonce="${nonce}" src="${uri("composer-drafts.js")}"></script><script nonce="${nonce}" src="${uri("app.js")}"></script></body></html>`;
+    return `<!doctype html><html lang="${locale.language}" data-language="${locale.language}" data-ui-version="${require("./package.json").version}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}'; img-src ${webview.cspSource} data:;"><link rel="stylesheet" href="${uri("app.css")}"></head><body><main id="app"></main><script nonce="${nonce}" src="${uri("translations.js")}"></script><script nonce="${nonce}" src="${uri("i18n.js")}"></script><script nonce="${nonce}" src="${uri("forms.js")}"></script><script nonce="${nonce}" src="${uri("questions.js")}"></script><script nonce="${nonce}" src="${uri("question-panel.js")}"></script><script nonce="${nonce}" src="${uri("task-preflight.js")}"></script><script nonce="${nonce}" src="${uri("icons.js")}"></script><script nonce="${nonce}" src="${uri("tabs.js")}"></script><script nonce="${nonce}" src="${uri("controls.js")}"></script><script nonce="${nonce}" src="${uri("toggles.js")}"></script><script nonce="${nonce}" src="${uri("modes.js")}"></script><script nonce="${nonce}" src="${uri("speed.js")}"></script><script nonce="${nonce}" src="${uri("changes.js")}"></script><script nonce="${nonce}" src="${uri("limits.js")}"></script><script nonce="${nonce}" src="${uri("limits-view.js")}"></script><script nonce="${nonce}" src="${uri("markdown.js")}"></script><script nonce="${nonce}" src="${uri("markdown-view.js")}"></script><script nonce="${nonce}" src="${uri("messages.js")}"></script><script nonce="${nonce}" src="${uri("activity.js")}"></script><script nonce="${nonce}" src="${uri("transcript-scroll.js")}"></script><script nonce="${nonce}" src="${uri("queued-editor.js")}"></script><script nonce="${nonce}" src="${uri("composer-drafts.js")}"></script><script nonce="${nonce}" src="${uri("dictation.js")}"></script><script nonce="${nonce}" src="${uri("app.js")}"></script></body></html>`;
   }
   function saveHost(host) {
     const record = {
@@ -1098,8 +1107,13 @@ function activate(context) {
       typeof msg.currentDraft === "string" &&
       msg.currentDraft.length <= 200000
     ) {
+      msg.currentDraft=host.delivery.edit(s.key,msg.currentDraft,msg.dictationId);
       composerDraft.userEdit(s,msg.currentDraft);
       await save(s);
+    }
+    if (msg.action === 'dictationAck') {
+      host.delivery.edit(s.key,s.draft || '',msg.dictationId);
+      return;
     }
     if (msg.action === "activateTab") {
       const next = sessions.get(msg.tabKey);
@@ -1125,7 +1139,7 @@ function activate(context) {
         });
       return;
     }
-    if (msg.action === "ready") host.ready = true;
+
     await handle(s, msg);
   }
   function createHost(panel, column, hostKey = randomUUID()) {
@@ -1168,6 +1182,18 @@ function activate(context) {
       ),
     };
     let queue = Promise.resolve();
+    host.delivery=require('./runtime/dictation-delivery.cjs').delivery({
+      owner(key) {
+        const s=sessions.get(key);
+        return host.panel && view(s).host===host && view(s).panel===host.panel ? s : null;
+      },
+      enqueue(task) {
+        queue=queue.then(task).catch(()=>{
+          void vscode.window.showErrorMessage(locale.t('Не удалось сохранить черновик диктовки.'));
+        });
+      },
+      save,publish
+    });
     async function replyToggle(msg, ok) {
       if (!['fast', 'settings', 'preferences', 'preflight', 'chatWidth', 'contextDisplay', 'cliSettings', 'browserAccess'].includes(msg?.action) ||
         typeof msg.sessionKey !== 'string' || msg.sessionKey.length > 128 ||
@@ -1185,6 +1211,16 @@ function activate(context) {
       }
     }
     const listener = host.panel.webview.onDidReceiveMessage((msg) => {
+      if(msg?.action==='ready'){
+        dictation.detach(host);
+        host.ready=true;
+      }
+      if(msg?.action==='dictation'){
+        const owner=sessions.get(msg.sessionKey);
+        if((msg.command==='cancel' || host.ready && host.panel?.visible) && owner && view(owner).host===host && view(owner).panel===host.panel)
+          void dictation.handle(host,msg);
+        return;
+      }
       if(msg?.action==='stop'){
         void dispatch(host,msg).catch(error=>{const s=sessions.get(host.activeKey);if(s){s.error=error.message;publish(s);}});
         return;
@@ -1201,6 +1237,7 @@ function activate(context) {
         });
     });
     host.panel.onDidChangeViewState(() => {
+      if(!host.panel?.visible)dictation.detach(host);
       host.column = host.panel?.viewColumn;
       activated(host);
       if (host.panel?.active && host.ready) {
@@ -1219,6 +1256,7 @@ function activate(context) {
       if (host.timer) clearTimeout(host.timer);
       const column = host.column;
       host.panel = null;
+      dictation.close(host);
       hosts.delete(host.key);
       for (const key of [...host.keys]) {
         const s = sessions.get(key);
@@ -1241,7 +1279,7 @@ function activate(context) {
       );
       treeEvents.fire();
     });
-    host.panel.webview.html = html(host.panel.webview);
+    resetChatPage(host);
     return host;
   }
   function create(
@@ -1272,6 +1310,8 @@ function activate(context) {
     const host = view(s).host,
       index = host.keys.indexOf(s.key);
     if (index < 0) return;
+    dictation.close(host,s.key);
+    host.delivery.forget(s.key);
     await save(s);
     await library.close(s, host.panel?.viewColumn);
     view(s).panel = null;
@@ -1575,8 +1615,9 @@ function activate(context) {
       await save(s);
       await view(s).panel?.webview.postMessage({ type: "sent", key: s.key, text:msg.text, consumeDraft:sendResult.draftConsumed });
     } else if (msg.action === "draft") {
-      if (typeof msg.text === "string" && msg.text.length <= 200000) {
-        composerDraft.userEdit(s,msg.text,{explicit:true});
+      if (view(s).host.delivery.accepts(s,msg.text,msg.dictationId)) {
+        const text=view(s).host.delivery.edit(s.key,msg.text,msg.dictationId);
+        composerDraft.userEdit(s,text,{explicit:true});
         await save(s);
       }
     } else if (msg.action === "stop") {
@@ -1655,6 +1696,8 @@ function activate(context) {
     } else if (msg.action === "continueWindow") {
       await save(s);
       const previous = view(s).host;
+      dictation.close(previous,s.key);
+      previous.delivery.forget(s.key);
       previous.keys = previous.keys.filter((key) => key !== s.key);
       view(s).panel = null;
       if (previous.keys.length) {

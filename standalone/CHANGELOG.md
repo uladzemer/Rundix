@@ -1,5 +1,10 @@
 # Changelog / История изменений
 
+## 0.5.0 — 2027-01-02
+
+- Local voice dictation inserts speech into the original draft. Hiding or reloading the editor stops dictation and saves the text. Interrupted recordings retain recognized speech. Russian is bundled. Kazakh downloads from Hugging Face after confirmation.
+- Локальная диктовка вставляет речь в исходный черновик. Скрытие или перезагрузка редактора останавливает запись с сохранением текста. При сбое сохраняется распознанная часть. Русская модель входит в расширение, казахская скачивается с Hugging Face после подтверждения.
+
 ## 0.4.48 — 2027-01-01
 
 - The service log now shows the account that really ran a turn when the account changed while the task was starting. Accounts are still shown only as numbers.

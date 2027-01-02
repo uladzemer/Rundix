@@ -125,3 +125,27 @@
 !runtime/service-migration.cjs
 
 !runtime/service-paths.cjs
+
+!runtime/dictation.cjs
+!runtime/dictation-models.cjs
+!runtime/dictation-engine.cjs
+!runtime/dictation-worker.cjs
+!ui/dictation.js
+!vendor/pvrecorder/LICENSE
+!vendor/pvrecorder/package.json
+!vendor/tinyasr/LICENSE
+!vendor/tinyasr/tinyasr-relaxed.wasm
+!vendor/tinyasr/tinyasr.wasm
+!vendor/pvrecorder/dist/errors.js
+!vendor/pvrecorder/dist/index.js
+!vendor/pvrecorder/dist/platforms.js
+!vendor/pvrecorder/dist/pv_recorder.js
+!vendor/pvrecorder/dist/pv_recorder_status_t.js
+!vendor/tinyasr/models/en-ru-uk.tzf
+!vendor/tinyasr/models/silero_vad.onnx
+!vendor/pvrecorder/lib/linux/x86_64/pv_recorder.node
+!vendor/pvrecorder/lib/mac/arm64/pv_recorder.node
+!vendor/pvrecorder/lib/mac/x86_64/pv_recorder.node
+!vendor/pvrecorder/lib/windows/amd64/pv_recorder.node
+!vendor/pvrecorder/lib/windows/arm64/pv_recorder.node
+!runtime/dictation-delivery.cjs

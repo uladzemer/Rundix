@@ -2082,7 +2082,7 @@ body.vscode-high-contrast-light button {
 .question-panel .primary { width: 100%; margin: 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 4px; text-align: left; }
 .question-panel .primary:disabled { background: transparent; color: var(--muted); }
 .quiz-hint { color: var(--muted); font-size: var(--text-small); }
-.composer-dock:has(> .question-panel.is-answering.is-expanded:not([hidden])) > :not(.question-panel) { display: none !important; }
+.composer-dock:has(> .question-panel.is-answering.is-expanded:not([hidden])) > :not(.question-panel, .dictation-bar) { display: none !important; }
 .question-panel.is-answering.is-expanded .question-panel-body { max-height: min(65vh, 520px); }
 .queued-message-steer { flex: none; border: 1px solid var(--border); border-radius: 5px; padding: 3px 7px; background: transparent; color: var(--vscode-textLink-foreground, #68a9ff); font-size: var(--text-small); }
 .queued-message-model { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
@@ -2115,3 +2115,34 @@ body.vscode-high-contrast-light button {
 
 .last-turn-selection{display:block;color:var(--muted);font-size:11px;text-align:right;padding:0 12px 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .turn-model-caption{display:block;width:100%;max-width:var(--content-width);color:var(--muted);font-size:11px;overflow-wrap:anywhere;margin:2px auto 12px}
+
+.dictation-bar:not([hidden]) {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:4px 8px;
+  margin:4px 0;
+  padding:5px 8px;
+  border-radius:6px;
+  background:var(--vscode-textBlockQuote-background, #8882);
+  font-size:12px;
+}
+.dictation-bar button[hidden] {display:none}
+.dictation-bar.recording .dictation-status::before {
+  content:"";
+  display:inline-block;
+  width:8px;
+  height:8px;
+  border-radius:50%;
+  background:var(--vscode-charts-red,#d54a44);
+  margin-right:6px;
+}
+.dictation-time {font-variant-numeric:tabular-nums}
+.dictation-level {width:48px}
+.dictation-bar .dictation-stop {margin-left:auto}
+@media(max-width:380px) {
+  .dictation-bar:not([hidden]) {column-gap:5px}
+  .dictation-level {width:34px}
+  .dictation-bar button {padding-inline:4px}
+}
+.footer-right .dictation-language {font-size:11px;font-weight:600;padding:0 4px}

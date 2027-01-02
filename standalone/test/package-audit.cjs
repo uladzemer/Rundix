@@ -13,6 +13,38 @@ function audit(file) {
   let offset = zip.readUInt32LE(end + 16);
   const names = new Set(), sources = new Map();
   const allowed = /^(?:extension\.vsixmanifest|\[Content_Types\]\.xml|extension\/(?:extension\.cjs|LICENSE(?:\.txt)?|package(?:\.nls(?:\.ru)?)?\.json|(?:readme|changelog)\.md|THIRD_PARTY_NOTICES\.txt|runtime\/(?!.*-source\.cjs$)[\w-]+\.cjs|runtime\/cli-manifest\.json|ui\/[\w-]+\.(?:js|css)|resources\/(?:rundix-(?:dark|light)\.svg|extension-icon\.png)|resources\/icons\/(?:[\w-]+\.svg|NOTICE\.md|sources\.json)))$/i;
+  const dictation = new Set([
+    'extension/runtime/dictation.cjs',
+    'extension/runtime/dictation-delivery.cjs',
+    'extension/runtime/dictation-models.cjs',
+    'extension/runtime/dictation-engine.cjs',
+    'extension/runtime/dictation-worker.cjs',
+    'extension/ui/dictation.js',
+    'extension/vendor/pvrecorder/LICENSE',
+    'extension/vendor/pvrecorder/package.json',
+    'extension/vendor/tinyasr/LICENSE',
+    'extension/vendor/tinyasr/tinyasr-relaxed.wasm',
+    'extension/vendor/tinyasr/tinyasr.wasm',
+    'extension/vendor/pvrecorder/dist/errors.js',
+    'extension/vendor/pvrecorder/dist/index.js',
+    'extension/vendor/pvrecorder/dist/platforms.js',
+    'extension/vendor/pvrecorder/dist/pv_recorder.js',
+    'extension/vendor/pvrecorder/dist/pv_recorder_status_t.js',
+    'extension/vendor/tinyasr/models/en-ru-uk.tzf',
+    'extension/vendor/tinyasr/models/silero_vad.onnx',
+    'extension/vendor/pvrecorder/lib/linux/x86_64/pv_recorder.node',
+    'extension/vendor/pvrecorder/lib/mac/arm64/pv_recorder.node',
+    'extension/vendor/pvrecorder/lib/mac/x86_64/pv_recorder.node',
+    'extension/vendor/pvrecorder/lib/windows/amd64/pv_recorder.node',
+    'extension/vendor/pvrecorder/lib/windows/arm64/pv_recorder.node',
+  ]);
+  // Upstream compiler paths in these exact unmodified PvRecorder binaries.
+  const upstreamPaths = {
+    'linux/x86_64':'f42752754975a0266c2b5ea0668b5c9508590273cd7a3baf38a678d5056918cc',
+    'mac/arm64':'f5bc73a9e4e4506bc1882a1c3eb318f51848621c2620fb6eaa177faefc2fa648',
+    'mac/x86_64':'5eb602765ad5ac29f3dc91f9f24fe92a0686c18e4b767cd802d9d6e8d19e9a1d',
+    'windows/arm64':'9d4e0b64fde4028ccab0b513ee632a63a2527d755a0db00973623ed5de32f116',
+  };
   const checks = [
     ['JWT', /\beyJ[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}/],
     ['private key', /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/],
@@ -31,7 +63,7 @@ function audit(file) {
     const local = zip.readUInt32LE(offset + 42);
     const name = zip.subarray(offset + 46, offset + 46 + nameLength).toString('utf8');
     assert(!/^extension\/runtime\/(?:cloud-auth|account-(?:profiles|refresh|usage|rotation))\.cjs$/.test(name), 'Unexpected non-local authentication module');
-    assert(allowed.test(name) || name === 'extension/docs/mcp.md', `Unexpected packaged file: ${name}`);
+    assert(dictation.has(name) || allowed.test(name) || name === 'extension/docs/mcp.md', `Unexpected packaged file: ${name}`);
     assert(!names.has(name), `Duplicate packaged file: ${name}`);
     names.add(name);
     assert.equal(zip.readUInt32LE(local), 0x04034b50, 'Invalid local ZIP entry');
@@ -39,10 +71,20 @@ function audit(file) {
     const compressed = zip.subarray(start, start + size);
     assert(method === 0 || method === 8, 'Unsupported ZIP compression');
     const data = method === 8 ? zlib.inflateRawSync(compressed) : compressed;
+    if (dictation.has(name)) {
+      const source=fs.readFileSync(path.join(__dirname,'..',name.slice('extension/'.length)));
+      assert(data.equals(source), 'Packaged dictation component differs from source: '+name);
+    }
+    if (name==='extension/vendor/tinyasr/models/en-ru-uk.tzf')
+      assert.equal(require('node:crypto').createHash('sha256').update(data).digest('hex'),require('../runtime/dictation-models.cjs').ru.hash);
     const text = data.toString('utf8');
     if (/^extension\/.*\.c?js$/.test(name)) sources.set(name, text);
     for (const [label, pattern] of checks) {
       // Never include the matched value in logs.
+      if (label==='personal home path' && pattern.test(text)) {
+        const platform=name.match(/^extension\/vendor\/pvrecorder\/lib\/(.+)\/pv_recorder\.node$/)?.[1];
+        if (platform && upstreamPaths[platform]===require('node:crypto').createHash('sha256').update(data).digest('hex')) continue;
+      }
       assert(!pattern.test(text), `${label} detected in ${name}`);
     }
     offset += 46 + nameLength + extraLength + commentLength;
@@ -59,7 +101,7 @@ function audit(file) {
     'service-diagnostics','service-recovery-process','service-projection','service-task-chat','service-migration']) {
     assert(names.has(`extension/runtime/${module}.cjs`), 'Missing headless module');
   }
-  for (const required of ['extension/extension.cjs', 'extension/package.json', 'extension/readme.md', 'extension/changelog.md',
+  for (const required of [...dictation, 'extension/extension.cjs', 'extension/package.json', 'extension/readme.md', 'extension/changelog.md',
     'extension/runtime/mcp-server.cjs', 'extension/runtime/mcp-bridge.cjs', 'extension/runtime/mcp-tasks.cjs',
     'extension/runtime/account-lifecycle.cjs', 'extension/runtime/chat-connections.cjs',
     'extension/runtime/session-persistence.cjs',
@@ -92,10 +134,10 @@ function audit(file) {
   for (const [name, text] of sources) {
     for (const match of text.matchAll(/require\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/g)) {
       const target = path.posix.normalize(path.posix.join(path.posix.dirname(name), match[1]));
-      assert(names.has(target), `Missing packaged module ${target} required by ${name}`);
+      assert(names.has(target) || (name.startsWith('extension/vendor/pvrecorder/dist/') && names.has(target+'.js')), `Missing packaged module ${target} required by ${name}`);
     }
   }
-  console.log(`Package audit passed: ${count} files; only distributable assets; no detected credential or personal-path patterns.`);
+  console.log(`Package audit passed: ${count} files; only distributable assets; no detected credentials or unexpected personal paths.`);
 }
 
 if (require.main === module) audit(process.argv[2]);

@@ -339,7 +339,8 @@ ide.className = "quiet-button";
 model.className = "model-button dropdown";
 submit.className = "icon-button submit-button";
 function updateSubmitState() {
-  submit.disabled = sending || !!submittedAttachments.get(state.key)?.size || composerParked() || !!pendingModel || !!pendingEffort || pendingClipboardImages.size>0 || (!input.value.trim() && !composerAttachments().some(file=>file.kind==='image'));
+  dictation?.render();
+  submit.disabled = dictation?.busy || sending || !!submittedAttachments.get(state.key)?.size || composerParked() || !!pendingModel || !!pendingEffort || pendingClipboardImages.size>0 || (!input.value.trim() && !composerAttachments().some(file=>file.kind==='image'));
   enqueue.disabled=submit.disabled;enqueue.hidden=true;
   stop.hidden=!state.busy;
   submit.replaceChildren(icon('send'));
@@ -358,6 +359,24 @@ brand.append(icon("rundix"), el("span", "Rundix"));
 brand.setAttribute("aria-hidden", "true");
 footer.append(left, right);
 composer.append(attachments, input, footer);
+const dictation=globalThis.WorkbenchDictation?.({
+  input,submit,send,dialog,row,close,updateSubmitState,
+  current:()=>state,
+  blocked:()=>!hydrated || !state.key || sending || composerParked() || pendingSends.has(state.key),
+  draft:key=>key===state.key?input.value:localDrafts[key],
+  insert(key,text,caret,id){
+    composerDrafts.edit(key);
+    composerDrafts.records[key].dictationId=id;
+    localDrafts[key]=text;
+    if(key===state.key){
+      input.value=text;
+      input.setSelectionRange(caret,caret);
+      resizeComposer();
+    }
+    persist();
+    send('draft',{sessionKey:key,text,dictationId:id});
+  }
+});
 const reviewBar = el("section", undefined, "review-bar");
 reviewBar.setAttribute('aria-label', WorkbenchI18n.t('Изменённые файлы'));
 const reviewOpen = button('', WorkbenchI18n.t('Посмотреть изменения'), () => open('changes', true, currentReviewItems()));
@@ -382,6 +401,7 @@ localBar.append(limitsButton,quotaWarning);
 const questionPanel=new WorkbenchQuestionPanel(send, { drafts: quizDrafts, onDraft: persist });
 const taskPreflight=new WorkbenchTaskPreflight(send);
 composerDock.append(questionPanel.element,taskPreflight.element,reviewBar, queuedMessages, composer, localBar);
+if(dictation)composer.before(dictation.bar);
 const menuTriggers = new Set([attach, slash, model, access, limitsButton]);
 root.append(
   sessionTabs.element,
@@ -1878,6 +1898,7 @@ function renderHistory() {
   query.focus();
 }
 function submitText(action='send') {
+  if(dictation?.busy)return;
   if ((!input.value.trim() && !composerAttachments().some(file=>file.kind==='image')) || sending || submittedAttachments.get(state.key)?.size || composerParked() || pendingModel || pendingEffort || pendingClipboardImages.size) return;
   submittedAttachments.set(state.key,new Set((state.attachments || []).map(file=>file.id)));
   sending = true;
@@ -2321,6 +2342,7 @@ function render() {
   )
     renderBookmarks();
 }
+const acknowledgedDictation=new Map();
 const scrollPositions = new Map();
 window.addEventListener("message", (event) => {
   const msg = event.data;
@@ -2350,7 +2372,8 @@ window.addEventListener("message", (event) => {
         ? localDrafts[msg.data.key]
         : undefined;
     }
-    const reconciled=composerDrafts.receive(msg.data.key,cachedDraft,msg.data.draft || '');
+    const recovery=msg.data.dictationRecovery;
+    const reconciled=composerDrafts.receive(msg.data.key,cachedDraft,msg.data.draft || '',recovery);
     input.value=reconciled.text;
     if(reconciled.delivered){
       sending=false;pendingSends.delete(msg.data.key);pendingPreviews.delete(msg.data.key);
@@ -2359,6 +2382,13 @@ window.addEventListener("message", (event) => {
     if (!historyScope) historyScope = msg.data.historyScope === "all" ? "all" : "workspace";
     hydrated = true;
     state = { ...state, lastSelection:null, turnSelections:null, ...msg.data };
+    if (recovery && acknowledgedDictation.get(state.key)!==recovery.requestId) {
+      acknowledgedDictation.set(state.key,recovery.requestId);
+      if (reconciled.recovered) dictation?.recovered(recovery);
+      persist();
+      if (recovery.text) send('draft',{text:input.value,dictationId:recovery.requestId});
+      else send('dictationAck',{dictationId:recovery.requestId});
+    }
     const submittedFiles=submittedAttachments.get(state.key);
     if(submittedFiles && !(state.attachments || []).some(file=>submittedFiles.has(file.id)))submittedAttachments.delete(state.key);
     document.documentElement.dataset.controlMotion =
@@ -2532,7 +2562,13 @@ input.addEventListener("keydown", (event) => {
 });
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
-    if(imageViewer?.open)return;
+    if(event.defaultPrevented || imageViewer?.open || document.querySelector('dialog[open]') || sessionTabs.editing)return;
+    if (!menu && dictation?.busy) {
+      if (!questionPanel.element.hidden && !questionPanel.body.hidden) questionPanel.expand(false);
+      else if (!event.repeat) dictation.cancel();
+      event.preventDefault();
+      return;
+    }
     close();
     input.focus();
   }

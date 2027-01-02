@@ -6,6 +6,8 @@ The local edition started with a fresh repository history and a separate extensi
 
 Authentication stays with the official CLI. The host requests public account information with `account/read` and `{refreshToken:false}`, reads official usage snapshots and can start/cancel the official browser sign-in. It does not read or copy credential files. Account pools, saved-profile management, file imports, account rotation, cloud authentication and the broker/admin/server project are absent. CLI/model endpoints and explicitly configured optional notifications remain.
 
+Since 0.5.0, local dictation uses an in-memory recorder and TinyASR child process. No audio is saved or transmitted. Only ordinary draft persistence applies to the inserted text. Russian is bundled. After confirmation, the optional Kazakh model downloads from huggingface.co (TelegramMessenger/TinyASR, revision 0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239), with bounded HTTPS redirects to huggingface.co, *.huggingface.co or *.hf.co. The verified file is cached under global storage in dictation-models/.
+
 The current account name is displayed directly in the account menu and account label. This local edition has no name-masking toggle.
 
 The `{R}` mark and simple action SVG paths are project assets under MIT. Bundled library notices are preserved. This is technical preparation for distribution, not a trademark clearance or a Marketplace publication.

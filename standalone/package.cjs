@@ -1,3 +1,7 @@
+const {load,bundled,ru}=require('./runtime/dictation-models.cjs');
+try { load(bundled,ru); } catch {
+  throw Error('Russian dictation model missing or SHA-256 mismatch. Run node scripts/fetch-dictation-model.cjs');
+}
 const {spawnSync}=require('node:child_process');
 const {version}=require('./package.json');
 if(!/^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(version))throw Error('Invalid package version');

@@ -418,6 +418,25 @@
           "default": "ru",
           "description": "%configuration.dictationLanguage.description%"
         },
+        "rundix.dictationDictionary": {
+          "type": "array",
+          "scope": "application",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "required": ["from", "to"],
+            "properties": {
+              "from": { "type": "string", "minLength": 1, "maxLength": 100 },
+              "to": { "type": "string", "minLength": 1, "maxLength": 200 }
+            }
+          },
+          "default": [
+            { "from": "пол реквест", "to": "pull request" },
+            { "from": "пул реквест", "to": "pull request" },
+            { "from": "пулреквест", "to": "pull request" }
+          ],
+          "description": "%configuration.dictationDictionary.description%"
+        },
         "rundix.cliChannel": {
           "type": "string",
           "enum": [

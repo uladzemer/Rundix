@@ -1,4 +1,13 @@
 (function(root){const strings={
+  'Словарь замен':'Replacement dictionary',
+  'Исправляет слова, которые распознаются неверно':'Corrects words that are recognized wrongly',
+  'Слышится':'Heard',
+  'Добавить':'Add',
+  'Писать':'Write',
+  'Удалить замену':'Delete replacement',
+  'Заполните оба поля.':'Fill in both fields.',
+  'Эта фраза уже есть в словаре.':'This phrase is already in the dictionary.',
+  'Не удалось сохранить словарь. Попробуйте ещё раз.':'Could not save the dictionary. Try again.',
   'Не удалось сохранить черновик диктовки.':'Could not save the dictation draft.',
   'Запись прервана. Сохранена распознанная часть.':'Recording interrupted. Recognized speech was kept.',
   'Скачать модель':'Download model',

@@ -259,6 +259,66 @@ async function consent(){
   await api.handle(host,{...choose,command:'start'});
   assert.equal(events.at(-1).type,'cancelled');
 }
+async function dictionary(){
+  const {normalize,validate,replace}=require('../runtime/dictation-dictionary.cjs');
+  const entries=normalize([{from:' пол   реквест ',to:'pull request'},{from:'реквест',to:'request'},{from:'c++',to:'$& C'},
+    {from:'request',to:'again'},{from:'қала',to:'city'},null,{from:'',to:'x'},{from:'Пол Реквест',to:'duplicate'},{from:'x'.repeat(101),to:'x'}]);
+  assert.equal(entries.length,5);
+  assert.equal(replace('Пол  реквест, пол реквесты. Реквест c++! қала қалада',entries),'pull request, пол реквесты. request $& C! city қалада');
+  assert.equal(replace('a '.repeat(99999),[{from:'a',to:'b'.repeat(200)}]),'a '.repeat(99999));
+  assert.equal(normalize(Array.from({length:300},(_,i)=>({from:'w'+i,to:'x'}))).length,200);
+  assert.deepEqual(normalize({from:'x'}),[]);
+  assert.equal(validate([{from:'a',to:'b'},{from:'A',to:'c'}]),null);
+  assert.deepEqual(validate([]),[]);
+  const defaults=require('../package.json').contributes.configuration.properties['rundix.dictationDictionary'].default;
+  assert.deepEqual(validate(defaults),defaults);
+
+  // Host: saved globally, refused or failed saves are reported, every kind of result is corrected.
+  const events=[],host={panel:{webview:{postMessage:m=>events.push(m)}}};
+  let stored=defaults,failing=false,child;
+  const vscode={env:{},ConfigurationTarget:{Global:1},workspace:{getConfiguration:()=>({
+    get:key=>key==='dictationDictionary'?stored:undefined,
+    async update(key,value,target){
+      assert.deepEqual([key,target],['dictationDictionary',1]);
+      if(failing)throw Error('fixture');
+      stored=value;
+    }
+  })}};
+  const api=require('../runtime/dictation.cjs').create(vscode,__dirname,require('../ui/i18n.js'),()=>{
+    child=new EventEmitter();
+    child.send=()=>{};
+    child.kill=()=>{};
+    return child;
+  });
+  await api.saveDictionary(host,{entries:[{from:'мейн',to:'main'}],requestId:'a'});
+  assert.deepEqual(events.at(-1),{type:'dictationDictionary',ok:true,requestId:'a'});
+  failing=true;
+  for(const entries of [[{from:'b',to:'c'}],'broken',[{from:'',to:''}]]){
+    await api.saveDictionary(host,{entries,requestId:'b'});
+    assert.equal(events.at(-1).ok,false);
+  }
+  assert.deepEqual(api.dictionary(),[{from:'мейн',to:'main'}]);
+  await api.handle(host,request);
+  child.emit('message',{type:'recording'});
+  child.emit('message',{type:'sentence',text:'Ветка мейн.'});
+  child.emit('exit',1);
+  assert.equal(events.at(-1).text,'Ветка main.');
+  await api.handle(host,request);
+  child.emit('message',{type:'recording'});
+  await api.handle(host,{...request,command:'stop'});
+  child.emit('message',{type:'result',text:'Мейн'});
+  assert.equal(events.at(-1).text,'main');
+
+  // A draft refused as too long does not keep the chat busy once it is shortened.
+  const session={key:'fixture',draft:''};
+  const delivery=require('../runtime/dictation-delivery.cjs').delivery({owner:()=>session,enqueue(){},save(){},publish(){}});
+  delivery.offer('fixture',{type:'result',text:'speech',requestId:'1'},false,async()=>true);
+  assert(!delivery.accepts(session,'x'.repeat(250000),'1'));
+  assert(delivery.pending('fixture'));
+  assert(delivery.accepts(session,'short speech','1'));
+  assert.equal(delivery.edit('fixture','short speech','1'),'short speech');
+  assert(!delivery.pending('fixture'));
+}
 async function main(){
   const locale=require('../ui/i18n.js');
   locale.setLanguage('en');
@@ -266,7 +326,7 @@ async function main(){
   locale.setLanguage('ru');
   assert.equal(locale.t('Начать диктовку'),'Начать диктовку');
   assert.throws(()=>requireModel(path.join(__dirname,'missing-fixture')),/node scripts\/fetch-dictation-model.cjs/);
-  await Promise.all([realEngine(),ownership(),lifecycle(),downloads(),consent()]);
+  await Promise.all([realEngine(),ownership(),lifecycle(),downloads(),consent(),dictionary()]);
   for (const mode of ['read','push','empty']) await realEngine(mode);
   console.log('Dictation checks passed, including synthetic Russian speech.');
 }

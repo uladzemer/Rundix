@@ -20,7 +20,7 @@ const chrome=process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Applicat
       window.acquireVsCodeApi=()=>({getState:()=>previous,setState:s=>window.saved=s,postMessage:message=>window.calls.push(message)});
       window.update=()=>window.dispatchEvent(new MessageEvent('message',{data:{type:'state',data:window.fixture}}));
     },previous);
-    for(const file of ['translations','i18n','forms','questions','question-panel','icons','tabs','controls','toggles','modes','speed','changes','limits','limits-view','task-preflight','markdown','markdown-view','messages','activity','transcript-scroll','queued-editor','composer-drafts','dictation','app'])
+    for(const file of ['translations','i18n','forms','questions','question-panel','icons','tabs','controls','toggles','modes','speed','changes','limits','limits-view','task-preflight','markdown','markdown-view','messages','activity','transcript-scroll','queued-editor','composer-drafts','dictation-dictionary','dictation','app'])
       await page.addScriptTag({content:fs.readFileSync(path.join(__dirname,'../ui',file+'.js'),'utf8')});
     assert(await page.$eval('.dictation-mic',b=>b.disabled));
     await page.evaluate(()=>{
@@ -82,6 +82,88 @@ const chrome=process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Applicat
     });
     assert.equal(await page.$eval('.composer textarea',box=>box.value),'Edited later');
     assert(await page.$eval('.attachments',node=>node.textContent.includes('sample.txt')));
+    // Moving a chat waits for the recording and takes its text along.
+    await page.click('.dictation-mic');
+    await page.evaluate(()=>window.dispatchEvent(new MessageEvent('message',{data:{type:'open',action:'commands'}})));
+    await page.evaluate(()=>[...document.querySelectorAll('.menu-row')].find(r=>/Продолжить в новом|Continue in/.test(r.textContent)).click());
+    assert(await page.evaluate(()=>!calls.some(m=>m.action==='continueWindow')));
+    await page.evaluate(()=>reply('recording'));
+    assert.equal(await page.evaluate(()=>calls.at(-1).command),'stop');
+    await page.evaluate(()=>{reply('recognizing');reply('result',{text:'moved'});});
+    const [saved,moved]=await page.evaluate(()=>calls.slice(-2));
+    assert.equal(saved.action,'draft');
+    assert.equal(moved.action,'continueWindow');
+    assert.equal(moved.currentDraft,'Edited later moved');
+    assert.equal(moved.dictationId,saved.dictationId);
+    // After a failure or Cancel the chat stays where its message is.
+    for(const end of ['error','cancel']){
+      await page.click('.dictation-mic');
+      await page.evaluate(()=>reply('recording'));
+      await page.evaluate(()=>window.dispatchEvent(new MessageEvent('message',{data:{type:'open',action:'commands'}})));
+      await page.evaluate(()=>[...document.querySelectorAll('.menu-row')].find(r=>/Продолжить в новом|Continue in/.test(r.textContent)).click());
+      await page.evaluate(end=>end==='error'?reply('error',{code:'recognition'}):document.querySelector('.dictation-cancel').click(),end);
+      assert.equal(await page.evaluate(()=>calls.filter(m=>m.action==='continueWindow').length),1);
+    }
+    // An oversized draft is refused by the host; the shortened one still names the dictation.
+    await page.evaluate(()=>{
+      const box=document.querySelector('.composer textarea');
+      box.value='Edited later';
+      box.dispatchEvent(new Event('input'));
+    });
+    assert.equal(await page.evaluate(()=>calls.at(-1).dictationId),saved.dictationId);
+    // Dictionary.
+    async function openDictionary() {
+      await page.click('.dictation-language');
+      await page.click('.menu-row:last-child');
+    }
+    await openDictionary();
+    await page.keyboard.press('Escape');
+    // Changed elsewhere after an untouched dialog was closed.
+    await page.evaluate(()=>{fixture.dictationDictionary=[{from:'пол реквест',to:'pull request'}];update();});
+    await openDictionary();
+    assert.equal(await page.$$eval('.dictation-dictionary-row',rows=>rows.length),1);
+    await page.click('.dictation-dictionary-actions button');
+    await page.keyboard.type('ПОЛ  реквест');
+    await page.keyboard.press('Enter');
+    assert(await page.$eval('.dictation-dictionary-message',n=>/оба поля|both fields/.test(n.textContent)));
+    await page.keyboard.type('PR');
+    await page.keyboard.press('Enter');
+    assert(await page.$eval('.dictation-dictionary-message',n=>/уже есть|already/.test(n.textContent)));
+    for(const dark of [false,true]) for(const width of [340,900]){
+      await page.setViewport({width,height:900});
+      await page.evaluate(dark=>{
+        document.documentElement.classList.toggle('vscode-dark',dark);document.body.classList.toggle('vscode-dark',dark);
+        for(const [key,value] of Object.entries({'editor-background':dark?'#181818':'#ffffff','sideBar-background':dark?'#181818':'#ffffff','input-background':dark?'#242424':'#f5f5f5','editorWidget-background':dark?'#242424':'#f5f5f5','foreground':dark?'#cccccc':'#242424','descriptionForeground':dark?'#a0a0a0':'#666666','widget-border':dark?'#383838':'#dddddd'}))document.documentElement.style.setProperty('--vscode-'+key,value);
+      },dark);
+      assert(await page.$eval('.menu',m=>m.scrollWidth<=m.clientWidth && m.getBoundingClientRect().right<=innerWidth));
+      await page.screenshot({path:path.join(__dirname,'../.verification/dictation-'+language+'-'+(dark?'dark':'light')+'-'+width+'-dictionary.png')});
+    }
+    await page.evaluate(()=>update());
+    assert.equal(await page.$$eval('.dictation-dictionary-row',rows=>rows.length),2);
+    assert.equal(await page.evaluate(()=>window.saved.dictationEdits.length),2);
+    await page.keyboard.press('Escape');
+    await openDictionary();
+    assert.equal(await page.$eval('.dictation-dictionary-row:last-child input',b=>b.value),'ПОЛ  реквест');
+    await page.click('.dictation-dictionary-row:last-child input',{count:3});
+    await page.keyboard.type('мейн');
+    await page.keyboard.press('Enter');
+    const answer=ok=>page.evaluate(ok=>{
+      const requestId=calls.findLast(m=>m.action==='dictationDictionary').requestId;
+      window.dispatchEvent(new MessageEvent('message',{data:{type:'dictationDictionary',ok,requestId}}));
+    },ok);
+    await answer(false);
+    assert(await page.$eval('.dictation-dictionary-message',n=>/сохранить|save/.test(n.textContent)));
+    await page.click('.dictation-dictionary-row .icon-button');
+    await page.click('.dictation-dictionary-save');
+    assert.deepEqual(await page.evaluate(()=>calls.at(-1).entries),[{from:'мейн',to:'PR'}]);
+    await page.keyboard.press('Escape');
+    await openDictionary();
+    await answer(true);
+    assert.equal(await page.$('.menu'),null);
+    assert.equal(await page.evaluate(()=>window.saved.dictationEdits),undefined);
+    await openDictionary();
+    assert.equal(await page.$eval('.dictation-dictionary',f=>f.inert),false);
+    await page.keyboard.press('Escape');
     await page.click('.dictation-language');
     await page.click('.menu-row[aria-pressed="false"]');
     assert.equal(await page.evaluate(()=>calls.at(-1).language),'kk');
@@ -182,6 +264,6 @@ const chrome=process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Applicat
     assert.deepEqual(errors,[]);
     await page.close();
     }
-    console.log('Dictation UI passed, 24 screenshots.');
+    console.log('Dictation UI passed, 32 screenshots.');
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

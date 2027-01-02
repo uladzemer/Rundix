@@ -16,6 +16,8 @@ function audit(file) {
   const dictation = new Set([
     'extension/runtime/dictation.cjs',
     'extension/runtime/dictation-delivery.cjs',
+    'extension/runtime/dictation-dictionary.cjs',
+    'extension/ui/dictation-dictionary.js',
     'extension/runtime/dictation-models.cjs',
     'extension/runtime/dictation-engine.cjs',
     'extension/runtime/dictation-worker.cjs',

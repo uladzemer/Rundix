@@ -364,6 +364,7 @@ const dictation=globalThis.WorkbenchDictation?.({
   current:()=>state,
   blocked:()=>!hydrated || !state.key || sending || composerParked() || pendingSends.has(state.key),
   draft:key=>key===state.key?input.value:localDrafts[key],
+  edited:previous.dictationEdits,onEdit:persist,
   insert(key,text,caret,id){
     composerDrafts.edit(key);
     composerDrafts.records[key].dictationId=id;
@@ -456,6 +457,8 @@ function send(action, payload = {}) {
   vscode.postMessage({
     action,
     sessionKey: state.key,
+    // Tells the host which dictation the draft already contains.
+    dictationId: composerDrafts.records[payload.sessionKey || state.key]?.dictationId,
     ...([
       "activateTab",
       "closeTab",
@@ -488,6 +491,7 @@ function persist() {
     drafts: localDrafts,
     composerDrafts: composerDrafts.records,
     accountSortMode,
+    dictationEdits: dictation?.edits,
     quizDrafts: [...quizDrafts],
     queuedDrafts: [...queuedDrafts],
     historyScope,
@@ -1548,8 +1552,11 @@ function open(kind, refresh = true, changeItems = null) {
       WorkbenchI18n.t("Продолжить в новом окне"),
       WorkbenchI18n.t("Та же сессия, контекст и черновик"),
       () => {
-        send("continueWindow");
+        const key=state.key;
         close();
+        const move=()=>send("continueWindow",{sessionKey:key,currentDraft:key===state.key?input.value:localDrafts[key]});
+        if(dictation)dictation.settle(key,move);
+        else move();
       },
     ],
     [

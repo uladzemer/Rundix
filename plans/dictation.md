@@ -25,4 +25,7 @@ Finish line: tests and package audit are green, and the owner dictates a phrase 
 - [x] Tests, notices, README, CHANGELOG, version, package audit
 - [x] Independent review
 - [x] Live Kazakh download through the product code
+- [x] Moving a chat finishes the recording first; an oversized draft does not leave dictation busy
+- [x] Replacement dictionary: `rundix.dictationDictionary` (an array, so removed defaults stay removed), edited from the RU/KK menu, applied by the host before delivery
 - [ ] Owner's live check with a real microphone
+- [ ] Publication to GitHub and Marketplace, only after the owner approves

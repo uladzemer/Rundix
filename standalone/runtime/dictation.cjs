@@ -1,13 +1,14 @@
 'use strict';
 const path=require('node:path');
 const models=require('./dictation-models.cjs');
+const dictionary=require('./dictation-dictionary.cjs');
 function spawnWorker() {
   return require('node:child_process').fork(path.join(__dirname,'dictation-worker.cjs'),[],{
     execPath:process.execPath,execArgv:[],env:{...process.env,ELECTRON_RUN_AS_NODE:'1'},
     stdio:['ignore','ignore','ignore','ipc'],windowsHide:true
   });
 }
-function controller({root,prepare,spawn=spawnWorker,timeout=30000,limit=600000}) {
+function controller({root,prepare,correct=text=>text,spawn=spawnWorker,timeout=30000,limit=600000}) {
   let active;
   function close(host,key) {
     if (active?.host===host && (!key || active.key===key)) active.finish({type:'cancelled'});
@@ -48,6 +49,7 @@ function controller({root,prepare,spawn=spawnWorker,timeout=30000,limit=600000})
       worker?.kill();
       if (message.type==='error' && partial)
         message={type:'result',text:partial,interrupted:true};
+      if (message.type==='result' && message.text) message={...message,text:correct(message.text)};
       if (message.type==='result' && message.text && host.delivery)
         host.delivery.offer(key,{...message,requestId},detached,post);
       else if (!detached) post(message);
@@ -104,7 +106,9 @@ function controller({root,prepare,spawn=spawnWorker,timeout=30000,limit=600000})
 
 function create(vscode,root,{t},spawn=spawnWorker) {
   const supported=['win32-x64','win32-arm64','darwin-x64','darwin-arm64','linux-x64'].includes(process.platform+'-'+process.arch);
-  return controller({root,spawn,async prepare(language,command,signal) {
+  const settings=()=>vscode.workspace.getConfiguration('rundix');
+  const entries=()=>dictionary.normalize(settings().get('dictationDictionary'));
+  const api=controller({root,spawn,correct:text=>dictionary.replace(text,entries()),async prepare(language,command,signal) {
     if (!supported || vscode.env.remoteName) return 'unsupported';
     const file=models.local(root);
     if (language==='kk' && !await models.installed(file)) {
@@ -127,7 +131,20 @@ function create(vscode,root,{t},spawn=spawnWorker) {
       } catch { return cancel.signal.aborted?'cancelled':'model'; }
     }
     signal.throwIfAborted();
-    if (command==='choose') await vscode.workspace.getConfiguration('rundix').update('dictationLanguage',language,vscode.ConfigurationTarget.Global);
+    if (command==='choose') await settings().update('dictationLanguage',language,vscode.ConfigurationTarget.Global);
   }});
+  async function saveDictionary(host,{entries:value,requestId}) {
+    let ok=false;
+    try {
+      const valid=dictionary.validate(value);
+      if (valid) {
+        await settings().update('dictationDictionary',valid,vscode.ConfigurationTarget.Global);
+        ok=true;
+      }
+    } catch { /* The dialog keeps the entries and reports the failure. */ }
+    try { await host.panel?.webview.postMessage({type:'dictationDictionary',ok,requestId}); }
+    catch { /* The page may have closed meanwhile. */ }
+  }
+  return {...api,dictionary:entries,saveDictionary};
 }
 module.exports={create,controller};

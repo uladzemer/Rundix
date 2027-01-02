@@ -2,8 +2,8 @@
 
 ## 0.5.0 — 2027-01-02
 
-- Local voice dictation inserts speech into the original draft. Hiding or reloading the editor stops dictation and saves the text. Interrupted recordings retain recognized speech. Russian is bundled. Kazakh downloads from Hugging Face after confirmation.
-- Локальная диктовка вставляет речь в исходный черновик. Скрытие или перезагрузка редактора останавливает запись с сохранением текста. При сбое сохраняется распознанная часть. Русская модель входит в расширение, казахская скачивается с Hugging Face после подтверждения.
+- Local voice dictation inserts speech into the original draft. Hiding or reloading the editor stops dictation and saves the text. Interrupted recordings retain recognized speech. Russian is bundled. Kazakh downloads from Hugging Face after confirmation. The RU/KK menu has a replacement dictionary for misheard words.
+- Локальная диктовка вставляет речь в исходный черновик. Скрытие или перезагрузка редактора останавливает запись с сохранением текста. При сбое сохраняется распознанная часть. Русская модель входит в расширение, казахская скачивается с Hugging Face после подтверждения. В меню RU/KK есть словарь замен для неверно распознанных слов.
 
 ## 0.4.48 — 2027-01-01
 

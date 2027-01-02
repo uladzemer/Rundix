@@ -1,4 +1,4 @@
-globalThis.WorkbenchDictation=function({input,submit,send,dialog,row,close,updateSubmitState,current,blocked,draft,insert}) {
+globalThis.WorkbenchDictation=function({input,submit,send,dialog,row,close,updateSubmitState,current,blocked,draft,insert,edited,onEdit}) {
   const {t}=WorkbenchI18n;
   const messages={
     busy:'Диктовка уже идёт',
@@ -22,6 +22,7 @@ globalThis.WorkbenchDictation=function({input,submit,send,dialog,row,close,updat
   status.setAttribute('role','status');
   bar.append(status,clock,level,stop,cancel);
   bar.hidden=true;
+  const dictionary=WorkbenchDictationDictionary({input,send,dialog,close,current,edited,onEdit});
   let job,note='',timer,clearNote,started;
   const selected=()=>current().dictationLanguage==='kk'?'kk':'ru';
   function render() {
@@ -55,18 +56,28 @@ globalThis.WorkbenchDictation=function({input,submit,send,dialog,row,close,updat
     command(action);
     updateSubmitState();
   }
-  function finish(message='') {
+  function finish(message='',done=false) {
     clearInterval(timer);
     clearTimeout(clearNote);
+    const after=done && job?.after;
     job=null;
     note=message;
     updateSubmitState();
     if(note) clearNote=setTimeout(()=>{note='';render();},6000);
+    if(after)after();
+  }
+  // Moving a chat: insert what was said first, then move it with its draft.
+  // After an error or Cancel the chat stays, together with the explanation.
+  function settle(key,action) {
+    if(job?.key!==key)return action();
+    job.after=action;
+    if(job.phase==='recording')command('stop');
   }
   language.onclick=()=>{
     const menu=dialog(t('Язык диктовки'),'dictation');
     for(const [code,label] of [['ru','Русский'],['kk','Казахский']])
       row(menu,t(label),'',()=>start('choose',code),{checked:selected()===code});
+    row(menu,t('Словарь замен'),t('Исправляет слова, которые распознаются неверно'),dictionary.open);
     menu.querySelector('.menu-row').focus();
   };
   mic.onclick=()=>start('start',selected());
@@ -104,19 +115,21 @@ globalThis.WorkbenchDictation=function({input,submit,send,dialog,row,close,updat
       tick();
       timer=setInterval(tick,500);
       render();
+      if(job.after)command('stop');
     } else if(m.type==='level') level.value=Math.sqrt(m.level);
     else if(m.type==='recognizing'){
       clearInterval(timer);
       job.phase=m.type;
       render();
     } else if(m.type==='error')finish(messages[m.code] || messages.recognition);
-    else if(m.type==='cancelled' || m.type==='detached')finish();
+    else if(m.type==='cancelled')finish();
+    else if(m.type==='detached')finish();
     else if(m.type==='chosen'){
       current().dictationLanguage=m.language;
-      finish();
+      finish('',true);
     } else if(m.type==='result'){
       const text=m.text.trim();
-      if(!text)return finish('Речь не обнаружена');
+      if(!text)return finish('Речь не обнаружена',true);
       const value=draft(job.key) ?? job.original;
       // Never overwrite edits made while listening.
       const unchanged=value===job.original;
@@ -125,8 +138,8 @@ globalThis.WorkbenchDictation=function({input,submit,send,dialog,row,close,updat
       const prefix=left+(/[^\s([{«]$/u.test(left) && !/^[.,!?;:]/.test(text)?' ':'')+text;
       const result=prefix+(/^[^\s.,!?;:)\]}»]/u.test(right)?' ':'')+right;
       insert(job.key,result,prefix.length,job.id);
-      finish(result.length>200000?'Перед отправкой сократите текст до 200 000 символов.':notice(m));
+      finish(result.length>200000?'Перед отправкой сократите текст до 200 000 символов.':notice(m),true);
     }
   });
-  return {render,bar,recovered,cancel:()=>cancel.click(),get busy(){return !!job;}};
+  return {render,bar,recovered,settle,get edits(){return dictionary.edits;},cancel:()=>cancel.click(),get busy(){return !!job;}};
 };

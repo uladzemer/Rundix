@@ -149,3 +149,4 @@
 !vendor/pvrecorder/lib/windows/amd64/pv_recorder.node
 !vendor/pvrecorder/lib/windows/arm64/pv_recorder.node
 !runtime/dictation-delivery.cjs
+!runtime/dictation-dictionary.cjs

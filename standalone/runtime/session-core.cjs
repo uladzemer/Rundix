@@ -105,7 +105,9 @@ function createSessionCore(host, scope) {
     write:value=>host.turnDiagnostic?host.turnDiagnostic(value):host.logger('[turn diagnostic] '+JSON.stringify(value))});
   let nextDraft = 1;
   function createSession({ key = randomUUID(), saved = store.session(key) || host.workspaceState.get('session:' + key) || {}, inherited = {} } = {}) {
-    const defaultMode = !Object.keys(saved).length && deps.modes.modes.find(mode => mode.id === library.defaults.mode);
+    // Project defaults win, then the chat this one was opened from, then the user's settings.
+    const mode = library.defaults.mode || (inherited.prefs ? undefined : host.newChatDefaults?.().mode);
+    const defaultMode = !Object.keys(saved).length && deps.modes.modes.find(item => item.id === mode);
     const defaultPrefs = defaultMode ? {mode: defaultMode.id, access: defaultMode.access, plan: !!defaultMode.plan} : {};
     const s = sessions.get(key) || {
       key, id: null, name: locale.t('Новая сессия {0}', nextDraft++),
@@ -282,11 +284,12 @@ function createSessionCore(host, scope) {
   }
   function updateDraftModel(s) {
     if(s.id || !state.catalog.length)return;
+    const preferred=(!s.mcpTask && host.newChatDefaults?.()) || {};
     if(!state.catalog.some(m=>m.model===s.model))
-      s.model=[library.defaults.model,state.defaultModel,state.catalog[0]?.model].find(id=>state.catalog.some(m=>m.model===id));
+      s.model=[library.defaults.model,preferred.model,state.defaultModel,state.catalog[0]?.model].find(id=>state.catalog.some(m=>m.model===id));
     const model=state.catalog.find(m=>m.model===s.model);
     if(model && !model.supportedReasoningEfforts?.some(e=>e.reasoningEffort===s.effort))
-      s.effort=[library.defaults.effort,state.defaultEffort,model.defaultReasoningEffort].find(e=>model.supportedReasoningEfforts?.some(v=>v.reasoningEffort===e));
+      s.effort=[library.defaults.effort,preferred.effort,state.defaultEffort,model.defaultReasoningEffort].find(e=>model.supportedReasoningEfforts?.some(v=>v.reasoningEffort===e));
   }
   async function refreshCatalog() {
     const client=state.server, accountId=identity(state.account), epoch=state.limitsEpoch;

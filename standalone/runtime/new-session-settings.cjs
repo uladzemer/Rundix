@@ -4,7 +4,9 @@ const modes = require('../ui/modes.js');
 // Only composer choices cross into a new session, never conversation state.
 function newSessionSettings(source, cwd) {
   const projectPath = value => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value);
-  if (!source?.cwd || !cwd || projectPath(source.cwd) !== projectPath(cwd)) return {};
+  // A chat moved to a git worktree still belongs to its project.
+  const homes = [source?.cwd, source?.worktree?.mainCwd, source?.worktree?.mainPath].filter(Boolean);
+  if (!cwd || !homes.some(home => projectPath(home) === projectPath(cwd))) return {};
   const selected = modes.modes.find(mode => mode.id === source.prefs?.pendingMode) || modes.current(source.prefs);
   const prefs = { mode: selected.id, access: selected.access, plan: !!selected.plan };
   for (const key of ['focus', 'showThinking', 'ide', 'fast']) {

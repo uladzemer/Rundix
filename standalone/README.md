@@ -47,7 +47,7 @@ The CLI manages local sign-in and credential storage. Rundix does not read or co
 
 ## Settings and optional features
 
-Open **New session defaults** in the chat command menu to save a model, reasoning effort and access mode for new tabs in this project. **Full access** allows files and network outside the project without approval requests. Existing chats keep their own permissions. Select **Same as the current chat** to restore mode inheritance.
+Open **New session defaults** in the chat command menu to save a model, reasoning effort and access mode for new tabs in this project. **Full access** allows files and network outside the project without approval requests. Existing chats keep their own permissions. Select **Same as the current chat** to restore mode inheritance. For all projects, use the settings `rundix.newChatModel` (default `gpt-6.3-astra`), `rundix.newChatEffort` (default `medium`) and `rundix.newChatAccessMode` (default `workspace`). Project defaults and the chat a new one is opened from take precedence.
 
 Find **Rundix** in VS Code Settings to change the language, chat width, context indicator, motion, CLI path, update channel and history scope.
 
@@ -85,7 +85,7 @@ Found a bug or have an idea? [Open an issue](https://github.com/uladzemer/Rundix
 
 ### Local voice dictation
 
-In a local VS Code window, select **RU** or **KK** beside Send and click the microphone. Stop inserts speech at the selection in the original draft. Esc cancels. Recording stops at ten minutes. Review and send manually. Sending is disabled during dictation in this panel. Hiding or reloading the editor stops recording and appends the result to the original draft. Closing the tab or panel cancels recording. If recording is interrupted, Rundix keeps speech already recognized and shows a notice. Moving the chat to another window finishes the recording first. The RU/KK menu also has a replacement dictionary for misheard words (setting `rundix.dictationDictionary`).
+In a local VS Code window, select **RU** or **KK** beside Send and click the microphone. A live waveform replaces the composer buttons. Stop inserts speech at the selection in the original draft, so that you can review it. Send (or Enter) finishes the recording and sends the draft with what was said. If recognition fails, is interrupted, or you switch to another chat, nothing is sent and the text stays in the draft. The trash button or Esc cancels. Recording stops at ten minutes. Hiding or reloading the editor stops recording and appends the result to the original draft. Closing the tab or panel cancels recording. If recording is interrupted, Rundix keeps speech already recognized and shows a notice. Moving the chat to another window finishes the recording first. The RU/KK menu also has a replacement dictionary for misheard words (setting `rundix.dictationDictionary`).
 
 Russian works offline with the bundled TinyASR model. Kazakh requires a one-time download (about 38 MB) from huggingface.co and its HTTPS CDN (*.huggingface.co or *.hf.co), after confirmation. Rundix verifies SHA-256 and stores the model locally. Set `rundix.dictationLanguage` for all projects. Supported platforms are Windows and macOS x64/arm64 and Linux x64.
 
@@ -95,7 +95,7 @@ Audio stays in memory on this computer. Dictation sends no audio or text to a se
 
 ### Локальная диктовка
 
-В локальном окне VS Code выберите **RU** или **KK** рядом с отправкой и нажмите на микрофон. «Стоп» вставит текст на место выделения в исходном черновике. Esc отменит запись. Через десять минут запись остановится автоматически. Во время диктовки отправка в этой панели отключена. При скрытии или перезагрузке редактора запись остановится, а текст добавится к исходному черновику. Закрытие вкладки или панели отменяет запись. Если запись прервётся, Rundix сохранит уже распознанную часть и покажет уведомление. Перед переносом чата в другое окно запись сначала завершится. В меню RU/KK есть словарь замен для неверно распознанных слов (настройка `rundix.dictationDictionary`). Проверьте текст и отправьте его вручную.
+В локальном окне VS Code выберите **RU** или **KK** рядом с отправкой и нажмите на микрофон. Вместо кнопок появится живая волна голоса. «Стоп» вставит текст на место выделения в исходном черновике, чтобы его проверить. «Отправить» (или Enter) завершит запись и сразу отправит черновик вместе со сказанным. Если распознать не удалось, запись прервалась или вы перешли в другой чат, ничего не отправится, а текст останется в черновике. Корзина или Esc удаляет запись. Через десять минут запись остановится автоматически. При скрытии или перезагрузке редактора запись остановится, а текст добавится к исходному черновику. Закрытие вкладки или панели отменяет запись. Если запись прервётся, Rundix сохранит уже распознанную часть и покажет уведомление. Перед переносом чата в другое окно запись сначала завершится. В меню RU/KK есть словарь замен для неверно распознанных слов (настройка `rundix.dictationDictionary`).
 
 Русская модель TinyASR входит в расширение. Для казахского языка Rundix после подтверждения скачает около 38 МБ с huggingface.co и его CDN (*.huggingface.co или *.hf.co), проверит SHA-256 и сохранит модель локально. Настройка `rundix.dictationLanguage` действует во всех проектах. Поддерживаются Windows и macOS x64/arm64 и Linux x64.
 
@@ -135,7 +135,7 @@ Rundix может установить и обновлять официальн�
 
 ### Настройки и дополнительные возможности
 
-В меню команд чата откройте **Настройки новых сессий**, чтобы сохранить модель, глубину и режим доступа для новых вкладок этого проекта. **Полный доступ** разрешает файлы и сеть вне проекта без запросов подтверждения. Существующие чаты сохраняют свои разрешения. Выберите **Как в текущем чате**, чтобы вернуть наследование режима.
+В меню команд чата откройте **Настройки новых сессий**, чтобы сохранить модель, глубину и режим доступа для новых вкладок этого проекта. **Полный доступ** разрешает файлы и сеть вне проекта без запросов подтверждения. Существующие чаты сохраняют свои разрешения. Выберите **Как в текущем чате**, чтобы вернуть наследование режима. Для всех проектов есть настройки `rundix.newChatModel` (по умолчанию `gpt-6.3-astra`), `rundix.newChatEffort` (`medium`) и `rundix.newChatAccessMode` (`workspace`). Настройки проекта и чат, из которого открыт новый, важнее.
 
 В настройках VS Code найдите **Rundix**: там доступны язык, ширина чата, индикатор контекста, анимация, путь к CLI, канал обновлений и область истории.
 

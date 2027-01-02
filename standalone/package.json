@@ -301,6 +301,33 @@
           ],
           "description": "%configuration.mcpService.description%"
         },
+        "rundix.newChatModel": {
+          "type": "string",
+          "scope": "application",
+          "default": "gpt-6.3-astra",
+          "maxLength": 200,
+          "markdownDescription": "%configuration.newChatModel.description%"
+        },
+        "rundix.newChatEffort": {
+          "type": "string",
+          "scope": "application",
+          "enum": ["auto", "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"],
+          "default": "medium",
+          "markdownDescription": "%configuration.newChatEffort.description%"
+        },
+        "rundix.newChatAccessMode": {
+          "type": "string",
+          "scope": "application",
+          "enum": ["workspace", "manual", "auto", "full"],
+          "default": "workspace",
+          "enumDescriptions": [
+            "%configuration.mcpAccessMode.workspace%",
+            "%configuration.mcpAccessMode.manual%",
+            "%configuration.mcpAccessMode.auto%",
+            "%configuration.mcpAccessMode.full%"
+          ],
+          "markdownDescription": "%configuration.newChatAccessMode.description%"
+        },
         "rundix.mcpAccessMode": {
           "type": "string",
           "scope": "application",

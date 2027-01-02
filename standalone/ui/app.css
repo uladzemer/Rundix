@@ -2082,7 +2082,7 @@ body.vscode-high-contrast-light button {
 .question-panel .primary { width: 100%; margin: 0; padding: 6px 10px; border: 1px solid var(--border); border-radius: 4px; text-align: left; }
 .question-panel .primary:disabled { background: transparent; color: var(--muted); }
 .quiz-hint { color: var(--muted); font-size: var(--text-small); }
-.composer-dock:has(> .question-panel.is-answering.is-expanded:not([hidden])) > :not(.question-panel, .dictation-bar) { display: none !important; }
+.composer-dock:has(> .question-panel.is-answering.is-expanded:not([hidden])) > :not(.question-panel, .dictation-bar, .is-dictating) { display: none !important; }
 .question-panel.is-answering.is-expanded .question-panel-body { max-height: min(65vh, 520px); }
 .queued-message-steer { flex: none; border: 1px solid var(--border); border-radius: 5px; padding: 3px 7px; background: transparent; color: var(--vscode-textLink-foreground, #68a9ff); font-size: var(--text-small); }
 .queued-message-model { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
@@ -2127,8 +2127,28 @@ body.vscode-high-contrast-light button {
   background:var(--vscode-textBlockQuote-background, #8882);
   font-size:12px;
 }
-.dictation-bar button[hidden] {display:none}
-.dictation-bar.recording .dictation-status::before {
+.composer.is-dictating footer {
+  display:flex;
+  flex-flow:row nowrap;
+  align-items:center;
+  gap:6px;
+}
+.composer.is-dictating .footer-left,
+.composer.is-dictating .footer-right > :not(.submit-button) {display:none!important}
+.composer.is-dictating .footer-right {flex:none;width:auto;margin:0}
+.dictation-recorder:not([hidden]) {
+  display:flex;
+  flex:1 1 180px;
+  min-width:0;
+  align-items:center;
+  gap:8px;
+  font-size:12px;
+}
+.dictation-recorder > [hidden] {display:none}
+.dictation-recorder > button {flex:none}
+.dictation-recorder .dictation-cancel:hover {color:var(--vscode-errorForeground,#f14c4c)}
+.dictation-time {font-variant-numeric:tabular-nums}
+.dictation-time::before {
   content:"";
   display:inline-block;
   width:8px;
@@ -2136,15 +2156,32 @@ body.vscode-high-contrast-light button {
   border-radius:50%;
   background:var(--vscode-charts-red,#d54a44);
   margin-right:6px;
+  animation:dictation-blink 1.2s ease-in-out infinite;
 }
-.dictation-time {font-variant-numeric:tabular-nums}
-.dictation-level {width:48px}
-.dictation-bar .dictation-stop {margin-left:auto}
-@media(max-width:380px) {
-  .dictation-bar:not([hidden]) {column-gap:5px}
-  .dictation-level {width:34px}
-  .dictation-bar button {padding-inline:4px}
+.dictation-phase {flex:none;color:var(--muted)}
+/* The dot and the clock show it; screen readers still get the words. */
+.dictation-recorder[data-phase="recording"] .dictation-phase {
+  position:absolute;
+  width:1px;
+  height:1px;
+  overflow:hidden;
+  clip-path:inset(50%);
 }
+.dictation-waveform {
+  flex:1;
+  min-width:0;
+  width:0;
+  height:26px;
+  color:var(--vscode-textLink-foreground,#3794ff);
+}
+.dictation-recorder[data-phase="recognizing"] .dictation-waveform {animation:dictation-blink 1.2s ease-in-out infinite}
+@keyframes dictation-blink {50% {opacity:.35}}
+@media(prefers-reduced-motion:reduce) {
+  .dictation-time::before,
+  .dictation-recorder .dictation-waveform {animation:none!important}
+}
+:root[data-control-motion="off"] .dictation-recorder .dictation-waveform,
+:root[data-control-motion="off"] .dictation-time::before {animation:none!important}
 .dictation-dictionary-row,
 .dictation-dictionary-head {
   display:grid;

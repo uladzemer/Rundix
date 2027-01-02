@@ -340,11 +340,12 @@ model.className = "model-button dropdown";
 submit.className = "icon-button submit-button";
 function updateSubmitState() {
   dictation?.render();
-  submit.disabled = dictation?.busy || sending || !!submittedAttachments.get(state.key)?.size || composerParked() || !!pendingModel || !!pendingEffort || pendingClipboardImages.size>0 || (!input.value.trim() && !composerAttachments().some(file=>file.kind==='image'));
+  submit.disabled = sending || !!submittedAttachments.get(state.key)?.size || composerParked() || !!pendingModel || !!pendingEffort || pendingClipboardImages.size>0 ||
+    (dictation?.here ? !dictation.sendable : !input.value.trim() && !composerAttachments().some(file=>file.kind==='image'));
   enqueue.disabled=submit.disabled;enqueue.hidden=true;
   stop.hidden=!state.busy;
   submit.replaceChildren(icon('send'));
-  submit.title=WorkbenchI18n.t('Отправить');
+  submit.title=WorkbenchI18n.t(dictation?.here?'Остановить запись и отправить':'Отправить');
   submit.setAttribute('aria-label',submit.title);
 }
 left.append(access);
@@ -360,7 +361,7 @@ brand.setAttribute("aria-hidden", "true");
 footer.append(left, right);
 composer.append(attachments, input, footer);
 const dictation=globalThis.WorkbenchDictation?.({
-  input,submit,send,dialog,row,close,updateSubmitState,
+  input,submit,send,dialog,row,close,updateSubmitState,icon,submitText,
   current:()=>state,
   blocked:()=>!hydrated || !state.key || sending || composerParked() || pendingSends.has(state.key),
   draft:key=>key===state.key?input.value:localDrafts[key],
@@ -402,7 +403,10 @@ localBar.append(limitsButton,quotaWarning);
 const questionPanel=new WorkbenchQuestionPanel(send, { drafts: quizDrafts, onDraft: persist });
 const taskPreflight=new WorkbenchTaskPreflight(send);
 composerDock.append(questionPanel.element,taskPreflight.element,reviewBar, queuedMessages, composer, localBar);
-if(dictation)composer.before(dictation.bar);
+if(dictation){
+  composer.before(dictation.bar);
+  right.before(dictation.recorder);
+}
 const menuTriggers = new Set([attach, slash, model, access, limitsButton]);
 root.append(
   sessionTabs.element,
@@ -1905,7 +1909,7 @@ function renderHistory() {
   query.focus();
 }
 function submitText(action='send') {
-  if(dictation?.busy)return;
+  if(dictation?.here){if(!submit.disabled)dictation.submit(action);return;}
   if ((!input.value.trim() && !composerAttachments().some(file=>file.kind==='image')) || sending || submittedAttachments.get(state.key)?.size || composerParked() || pendingModel || pendingEffort || pendingClipboardImages.size) return;
   submittedAttachments.set(state.key,new Set((state.attachments || []).map(file=>file.id)));
   sending = true;
@@ -1935,6 +1939,7 @@ function submitText(action='send') {
   close();
   render();
   transcriptScroll.toBottom();
+  return true;
 }
 function renderMcpForm(card, request) {
   const schema = request.params.requestedSchema;
@@ -2564,7 +2569,8 @@ input.addEventListener("keydown", (event) => {
     event.preventDefault();
     if (menuKind === "files" && mention)
       menu.querySelector(".menu-row")?.click();
-    else submitText(event.altKey && state.busy ? 'enqueue':'send');
+    // A key still held from Stop must not turn into Send.
+    else if (!event.repeat) submitText(event.altKey && state.busy ? 'enqueue':'send');
   }
 });
 document.addEventListener("keydown", (event) => {

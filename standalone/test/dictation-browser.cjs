@@ -20,7 +20,7 @@ const chrome=process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Applicat
       window.acquireVsCodeApi=()=>({getState:()=>previous,setState:s=>window.saved=s,postMessage:message=>window.calls.push(message)});
       window.update=()=>window.dispatchEvent(new MessageEvent('message',{data:{type:'state',data:window.fixture}}));
     },previous);
-    for(const file of ['translations','i18n','forms','questions','question-panel','icons','tabs','controls','toggles','modes','speed','changes','limits','limits-view','task-preflight','markdown','markdown-view','messages','activity','transcript-scroll','queued-editor','composer-drafts','dictation-dictionary','dictation','app'])
+    for(const file of ['translations','i18n','forms','questions','question-panel','icons','tabs','controls','toggles','modes','speed','changes','limits','limits-view','task-preflight','markdown','markdown-view','messages','activity','transcript-scroll','queued-editor','composer-drafts','dictation-dictionary','dictation-waveform','dictation','app'])
       await page.addScriptTag({content:fs.readFileSync(path.join(__dirname,'../ui',file+'.js'),'utf8')});
     assert(await page.$eval('.dictation-mic',b=>b.disabled));
     await page.evaluate(()=>{
@@ -52,10 +52,14 @@ const chrome=process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Applicat
           await page.focus('.composer textarea');
           await page.click('.dictation-mic');
           assert(await page.evaluate(()=>document.activeElement.matches('.composer textarea')));
-          await page.evaluate(()=>{reply('recording');reply('level',{level:0.42});});
-          assert.equal(await page.$eval('.dictation-stop',b=>b.textContent),language==='ru'?'Стоп':'Stop');
-          await page.focus('.composer textarea');
-          await page.keyboard.press('Enter');
+          await page.evaluate(()=>{reply('recording');for(let i=0;i<90;i++)reply('level',{level:(Math.sin(i/3)*Math.sin(i/11))**2*.8});});
+          assert(await page.$eval('.dictation-stop',b=>/Остановить и вставить|Stop and put/.test(b.title)));
+          assert(await page.$eval('.dictation-waveform',c=>{
+            const {data}=c.getContext('2d').getImageData(0,0,c.width,c.height);
+            return c.clientWidth>100 && data.some((value,index)=>index%4===3 && value>200);
+          }));
+          assert(await page.$eval('.dictation-stop',b=>b.getBoundingClientRect().right<document.querySelector('.submit-button').getBoundingClientRect().left));
+          assert(await page.$eval('.submit-button',b=>/запись и отправить|recording and send/.test(b.title) && b.getBoundingClientRect().right<=innerWidth));
         }
         if(phase==='recognizing'){
           await page.click('.dictation-stop');
@@ -63,8 +67,8 @@ const chrome=process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Applicat
           await page.evaluate(()=>reply('recognizing'));
           assert(await page.evaluate(()=>document.activeElement.matches('.composer textarea')));
         }
-        assert.equal(await page.$eval('.submit-button',b=>b.disabled),phase!=='idle');
-        assert(await page.$eval('.dictation-mic',b=>b.getBoundingClientRect().right<=innerWidth));
+        assert.equal(await page.$eval('.submit-button',b=>b.disabled),false);
+        assert.equal(await page.$eval('.dictation-mic',b=>b.offsetWidth>0),phase==='idle');
         await page.screenshot({path:path.join(__dirname,'../.verification/dictation-'+language+'-'+(dark?'dark':'light')+'-'+width+'-'+phase+'.png')});
       }
       await page.evaluate(()=>reply('result',{text:'two'}));
@@ -82,12 +86,80 @@ const chrome=process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Applicat
     });
     assert.equal(await page.$eval('.composer textarea',box=>box.value),'Edited later');
     assert(await page.$eval('.attachments',node=>node.textContent.includes('sample.txt')));
+    // Send during a recording: failures, silence and interruptions never send.
+    const sends=()=>page.evaluate(()=>calls.filter(m=>m.action==='send').length);
+    for(const [type,data] of [['error',{code:'recognition'}],['result',{text:''}],['result',{text:'',interrupted:true}],['detached',{}]]){
+      await page.click('.dictation-mic');
+      assert(await page.$eval('.submit-button',b=>b.disabled));
+      await page.evaluate(()=>reply('recording'));
+      await page.click('.submit-button');
+      assert.equal(await page.evaluate(()=>calls.at(-1).command),'stop');
+      assert(await page.$eval('.submit-button',b=>b.disabled));
+      await page.evaluate((type,data)=>{reply('recognizing');reply(type,data);},type,data);
+      assert.equal(await sends(),0);
+      assert.equal(await page.$eval('.composer textarea',box=>box.value),'Edited later');
+    }
+    // Leaving the chat withdraws Send, even after coming back. Its recorder moves above the other chat's composer.
+    const clear=()=>page.evaluate(()=>{
+      const box=document.querySelector('.composer textarea');
+      box.value='Edited later';
+      box.dispatchEvent(new Event('input'));
+    });
+    await page.click('.dictation-mic');
+    await page.evaluate(()=>reply('recording'));
+    await page.click('.submit-button');
+    await page.evaluate(()=>{window.home=fixture;fixture={...fixture,key:'other',busy:true,draft:'Other draft',attachments:[]};update();});
+    assert(await page.$eval('.dictation-bar .dictation-cancel',b=>b.offsetWidth>0));
+    for(const width of [900,340]){
+      await page.setViewport({width,height:900});
+      await page.screenshot({path:path.join(__dirname,'../.verification/dictation-'+language+'-dark-'+width+'-away.png')});
+    }
+    assert(await page.$eval('.model-button',b=>b.offsetWidth>0));
+    assert.equal(await page.$eval('.submit-button',b=>b.disabled),false);
+    await page.evaluate(()=>{fixture=home;update();reply('recognizing');reply('result',{text:'said'});});
+    assert.equal(await page.$eval('.composer textarea',box=>box.value),'Edited later said');
+    assert.equal(await sends(),0);
+    await clear();
+    // Too long to send: stays in the draft.
+    await page.click('.dictation-mic');
+    await page.evaluate(()=>reply('recording'));
+    await page.click('.submit-button');
+    await page.evaluate(()=>{reply('recognizing');reply('result',{text:'x'.repeat(200001)});});
+    assert.equal(await sends(),0);
+    await clear();
+    // Choosing a language keeps the composer buttons and can be cancelled.
+    await page.click('.dictation-language');
+    await page.click('.menu-row[aria-pressed="false"]');
+    assert(await page.$eval('.model-button',b=>b.offsetWidth>0));
+    assert.equal(await page.$eval('.submit-button',b=>b.disabled),false);
+    assert(await page.$eval('.dictation-bar .dictation-cancel',b=>/Отмена|Cancel/.test(b.title) && b.offsetWidth>0));
+    await page.click('.dictation-cancel');
+    assert.equal(await page.evaluate(()=>calls.at(-1).command),'cancel');
+    // A slow start, such as a model download, gives the composer buttons back. Send waits.
+    await page.click('.dictation-mic');
+    await page.waitForSelector('.dictation-bar .dictation-cancel',{visible:true});
+    assert(await page.$eval('.model-button',b=>b.offsetWidth>0));
+    assert(await page.$eval('.submit-button',b=>b.disabled));
+    await page.evaluate(()=>reply('recording'));
+    assert(await page.$eval('.composer .dictation-stop',b=>b.offsetWidth>0));
+    await page.click('.dictation-cancel');
+    // Focus follows disappearing buttons, but is not taken from the page.
+    await page.focus('.dictation-mic');
+    await page.keyboard.press('Enter');
+    await page.evaluate(()=>reply('recording'));
+    assert(await page.evaluate(()=>document.activeElement.matches('.dictation-stop')));
+    await page.keyboard.press('Enter');
+    await page.evaluate(()=>reply('recognizing'));
+    assert(await page.evaluate(()=>document.activeElement.matches('.composer textarea')));
+    await page.evaluate(()=>{document.activeElement.blur();reply('result',{text:''});});
+    assert(await page.evaluate(()=>document.activeElement===document.body));
     // Moving a chat waits for the recording and takes its text along.
     await page.click('.dictation-mic');
+    await page.evaluate(()=>reply('recording'));
+    await page.click('.submit-button');
     await page.evaluate(()=>window.dispatchEvent(new MessageEvent('message',{data:{type:'open',action:'commands'}})));
     await page.evaluate(()=>[...document.querySelectorAll('.menu-row')].find(r=>/Продолжить в новом|Continue in/.test(r.textContent)).click());
     assert(await page.evaluate(()=>!calls.some(m=>m.action==='continueWindow')));
-    await page.evaluate(()=>reply('recording'));
     assert.equal(await page.evaluate(()=>calls.at(-1).command),'stop');
     await page.evaluate(()=>{reply('recognizing');reply('result',{text:'moved'});});
     const [saved,moved]=await page.evaluate(()=>calls.slice(-2));
@@ -95,6 +167,7 @@ const chrome=process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Applicat
     assert.equal(moved.action,'continueWindow');
     assert.equal(moved.currentDraft,'Edited later moved');
     assert.equal(moved.dictationId,saved.dictationId);
+    assert.equal(await sends(),0);
     // After a failure or Cancel the chat stays where its message is.
     for(const end of ['error','cancel']){
       await page.click('.dictation-mic');
@@ -261,9 +334,23 @@ const chrome=process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Applicat
     });
     assert.equal(await page.$eval('.composer textarea',box=>box.value),'Typed locally Speech more');
     assert(await page.$eval('.dictation-status',n=>/прервана|interrupted/.test(n.textContent)));
+    for(const [interrupted,expected] of [[true,0],[false,1]]){
+      await page.evaluate(()=>{fixture.dictationRecovery=null;update();});
+      await page.click('.dictation-mic');
+      await page.evaluate(()=>reply('recording'));
+      if(interrupted)await page.click('.submit-button');
+      else { await page.focus('.composer textarea');await page.keyboard.press('Enter'); }
+      await page.evaluate(interrupted=>{reply('recognizing');reply('result',{text:'said',interrupted});},interrupted);
+      assert.equal(await sends(),expected);
+    }
+    const [draftSaved,sent]=await page.evaluate(()=>calls.filter(m=>['draft','send'].includes(m.action)).slice(-2));
+    assert.equal(draftSaved.action,'draft');
+    assert.equal(sent.action,'send');
+    assert.equal(sent.text,'Typed locally Speech more said said');
+    assert.equal(sent.sessionKey,'other');
     assert.deepEqual(errors,[]);
     await page.close();
     }
-    console.log('Dictation UI passed, 32 screenshots.');
+    console.log('Dictation UI passed, 36 screenshots.');
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

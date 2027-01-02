@@ -69,6 +69,29 @@ async function main() {
     const other = createSessionCore(host);
     const loaded = other.createSession({ key: s.key });
     assert.equal(loaded.draft, s.draft);assert.notEqual(other.sessions, core.sessions);
+    {
+      const levels = ['low', 'medium', 'high'].map(reasoningEffort => ({ reasoningEffort }));
+      let chosen = { model: 'synthetic-b', effort: 'medium', mode: 'full' };
+      const fresh = createSessionCore({ ...host, newChatDefaults: () => chosen });
+      fresh.state.catalog = ['a', 'b', 'c'].map(id => ({ model: 'synthetic-' + id, supportedReasoningEfforts: levels, defaultReasoningEffort: 'low' }));
+      fresh.state.defaultModel = 'synthetic-c';fresh.state.defaultEffort = 'high';
+      const pick = s => [s.model, s.effort, s.prefs.mode, s.prefs.access];
+      assert.deepEqual(pick(fresh.createSession({ saved: {} })), ['synthetic-b', 'medium', 'full', 'full']);
+      const inherited = { model: 'synthetic-a', effort: 'low', prefs: { mode: 'manual', access: 'read' } };
+      assert.deepEqual(pick(fresh.createSession({ saved: {}, inherited })), ['synthetic-a', 'low', 'manual', 'read']);
+      // Saved chats and MCP tasks never gain access from this setting.
+      assert.equal(fresh.createSession({ saved: { id: 'synthetic-thread' } }).prefs.access, 'workspace');
+      assert.deepEqual(pick(fresh.createSession({ saved: { mcpTask: true } })), ['synthetic-c', 'high', undefined, 'workspace']);
+      chosen = { model: 'unavailable', effort: 'auto', mode: 'unknown' };
+      assert.deepEqual(pick(fresh.createSession({ saved: {} })), ['synthetic-c', 'high', undefined, 'workspace']);
+      await fresh.library.setDefaults({ model: 'synthetic-a', effort: 'low', mode: 'workspace' });
+      chosen = { model: 'synthetic-b', effort: 'medium', mode: 'full' };
+      assert.deepEqual(pick(fresh.createSession({ saved: {} })), ['synthetic-a', 'low', 'workspace', 'workspace']);
+      await fresh.library.setDefaults({ model: undefined, effort: undefined, mode: undefined });
+      const shipped = require('../package.json').contributes.configuration.properties;
+      assert.deepEqual(['Model', 'Effort', 'AccessMode'].map(key => shipped['rundix.newChat' + key].default), ['gpt-6.3-astra', 'medium', 'workspace']);
+      assert.equal(shipped['rundix.newChatAccessMode'].scope, 'application');
+    }
     accountFailures = 1; // Codex may refuse the first read while its sign-in settles.
     const connection = core.connect();
     assert.equal(await core.connect(), await connection, 'Concurrent connects share the transport');

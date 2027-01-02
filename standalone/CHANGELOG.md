@@ -2,8 +2,10 @@
 
 ## 0.5.0 — 2027-01-02
 
-- Local voice dictation inserts speech into the original draft. Hiding or reloading the editor stops dictation and saves the text. Interrupted recordings retain recognized speech. Russian is bundled. Kazakh downloads from Hugging Face after confirmation. The RU/KK menu has a replacement dictionary for misheard words.
-- Локальная диктовка вставляет речь в исходный черновик. Скрытие или перезагрузка редактора останавливает запись с сохранением текста. При сбое сохраняется распознанная часть. Русская модель входит в расширение, казахская скачивается с Hugging Face после подтверждения. В меню RU/KK есть словарь замен для неверно распознанных слов.
+- Local voice dictation inserts speech into the original draft. Hiding or reloading the editor stops dictation and saves the text. Interrupted recordings retain recognized speech. Russian is bundled. Kazakh downloads from Hugging Face after confirmation. A live waveform shows the recording next to Send; Send finishes the recording and sends the text at once. The RU/KK menu has a replacement dictionary for misheard words.
+- Локальная диктовка вставляет речь в исходный черновик. Скрытие или перезагрузка редактора останавливает запись с сохранением текста. При сбое сохраняется распознанная часть. Русская модель входит в расширение, казахская скачивается с Hugging Face после подтверждения. Во время записи рядом с отправкой видна волна голоса; «Отправить» завершает запись и сразу отправляет текст. В меню RU/KK есть словарь замен для неверно распознанных слов.
+- New chats start with GPT-6.3-Astra at Medium when available. The settings `rundix.newChatModel`, `rundix.newChatEffort` and `rundix.newChatAccessMode` choose the model, effort and access mode of new chats in all projects.
+- Новые чаты начинаются с GPT-6.3-Astra и глубины Medium, если модель доступна. Общие для всех проектов настройки: `rundix.newChatModel`, `rundix.newChatEffort`, `rundix.newChatAccessMode`.
 
 ## 0.4.48 — 2027-01-01
 

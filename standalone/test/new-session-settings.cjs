@@ -13,6 +13,7 @@ inherited.prefs.fast = false;
 assert.equal(source.prefs.fast, true);
 assert.deepEqual(newSessionSettings(source, path.resolve('other-project')), {});
 assert.deepEqual(newSessionSettings(source, undefined), {});
+assert.deepEqual(newSessionSettings({ ...source, cwd: path.resolve('worktree'), worktree: { mainCwd: cwd } }, cwd).prefs.mode, 'full');
 assert.deepEqual(newSessionSettings(undefined, cwd), {});
 if (process.platform === 'win32') assert.equal(newSessionSettings(source, cwd.toUpperCase()).prefs.mode, 'full');
 source.prefs.pendingMode = 'manual';

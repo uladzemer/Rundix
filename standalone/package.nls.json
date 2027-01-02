@@ -1,5 +1,8 @@
 {
   "configuration.dictationDictionary.description": "Phrases replaced in dictated text: what is heard and what to write. Easier to edit from the RU/KK menu in a chat.",
+  "configuration.newChatModel.description": "Model ID for new chats in all projects, used when the connection offers it. Clear it to use the model from the Codex configuration. Defaults saved for a project and the chat a new one is opened from take precedence.",
+  "configuration.newChatEffort.description": "Reasoning effort for new chats in all projects. `auto` uses the Codex configuration.",
+  "configuration.newChatAccessMode.description": "Access mode for new chats in all projects. `full` lets Codex change any files and use the network without approval requests. Defaults saved for a project and the chat a new one is opened from take precedence. Workspace settings cannot change it.",
   "configuration.dictationLanguage.description": "Local dictation language. Kazakh requires a model download.",
   "configuration.mcpService.description": "Experimental MCP owner: window (default) or background service. Reload the window after changing. Service mode requires an installed provider and replacement of the Claude MCP configuration; service tasks are managed through MCP, not this window.",
   "configuration.contextDisplay.description": "Context indicator style. Also available in the chat commands menu.",

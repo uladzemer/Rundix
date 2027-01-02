@@ -29,5 +29,5 @@ Finish line: tests and package audit are green, and the owner dictates a phrase 
 - [x] Replacement dictionary: `rundix.dictationDictionary` (an array, so removed defaults stay removed), edited from the RU/KK menu, applied by the host before delivery
 - [x] New chat defaults for all projects: GPT-6.3-Astra, Medium; access stays `workspace` for everyone, the owner sets `full` in their own settings
 - [x] Messenger-style recording with a waveform; Send finishes and sends
-- [ ] Owner's live check with a real microphone
-- [ ] Publication to GitHub and Marketplace, only after the owner approves
+- [x] Owner's live check with a real microphone
+- [x] Publication to GitHub and Marketplace, only after the owner approves

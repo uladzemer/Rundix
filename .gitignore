@@ -10,3 +10,4 @@ auth.json
 .DS_Store
 .claude/worktrees/
 **/*.local.json
+**/vendor/tinyasr/models/*.tzf

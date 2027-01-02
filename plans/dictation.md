@@ -1,0 +1,28 @@
+# Local voice dictation in Rundix
+
+Owner decisions (2027-01-02): Rundix has its own implementation and does not depend on any other extension; recognition is local; the Russian/English model ships inside the VSIX; the Kazakh model is downloaded from Hugging Face only after the user agrees.
+
+Finish line: tests and package audit are green, and the owner dictates a phrase in Rundix and sees it in the input field. Text is never sent automatically.
+
+## Facts already verified
+
+- A VS Code webview has no microphone access, so the extension side must record.
+- PvRecorder 1.2.9 (npm integrity checked) loads in the VS Code 43.8 Electron Node runtime and lists a microphone. 16 kHz mono Int16.
+- TinyASR WASM (`tinyasr-relaxed.wasm`, one thread) runs in the same runtime: load about 0.6 s, 25 s of Russian speech in 2.1 s, real Kazakh recordings at 0.19 of real time.
+
+## Design
+
+1. `runtime/dictation-worker.cjs`: a child process (`process.execPath`, `ELECTRON_RUN_AS_NODE=1`, IPC). It records with PvRecorder and feeds TinyASR while recording, so the end is quick. It isolates native crashes and frees memory on exit. Audio stays in memory: never on disk, in logs or on the network.
+2. `runtime/dictation-engine.cjs`: TinyASR wrapper, pure and testable with supplied Float32 audio. Falls back from the relaxed to the plain WASM. Ports the "gaps" second look from Caplayer (Apache-2.0, same owner).
+3. `runtime/dictation-models.cjs`: bundled model path; the Kazakh download. Fixed URL and commit, HTTPS only, bounded size and time, cancellable, gunzip, SHA-256 of the unpacked file, temporary file then atomic rename in `globalStorage/dictation-models/`. A damaged file is never used.
+4. `runtime/dictation.cjs`: controller. One recording per window, owned by a session key and a request id. Late results from a cancelled or replaced recording are dropped. Limit 10 minutes, then it finishes and keeps the text.
+5. `ui/dictation.js` + CSS: microphone button and language choice in the composer; recording state with timer and level; Stop and Cancel (Esc).
+
+## Checklist
+
+- [ ] Engine, worker, models, controller
+- [ ] Composer UI, Russian and English, both themes, narrow and wide
+- [ ] Tests, notices, README, CHANGELOG, version, package audit
+- [ ] Independent review
+- [ ] Live Kazakh download through the product code
+- [ ] Owner's live check with a real microphone
